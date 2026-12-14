@@ -1,0 +1,19 @@
+[package]
+name = "xtask"
+description = "Build tooling for MyClicker: icons, release packaging, checksums"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+myclicker-core.workspace = true
+miniz_oxide = "0.8"
+sha2 = "0.10"
+
+[target.'cfg(windows)'.dependencies.windows]
+workspace = true
+features = ["Win32_Foundation", "Win32_System_LibraryLoader"]
+
+[lints]
+workspace = true

@@ -1,0 +1,17 @@
+[alias]
+xtask = "run --quiet --package xtask --"
+
+# Release flags for the MSVC targets that CI builds:
+# * crt-static: no dependency on the Visual C++ runtime DLLs, so the portable
+#   executable runs on a clean Windows install.
+# * control-flow-guard: CFG checks for indirect calls in MyClicker's own code.
+# * /Brepro: deterministic linker output (fixed timestamp and debug GUID).
+# * /DEPENDENTLOADFLAG:0x800: the DLLs MyClicker imports are loaded only from
+#   System32 (LOAD_LIBRARY_SEARCH_SYSTEM32), never from the executable's folder.
+# The GNU target (used for the local measurements in docs/BENCHMARKS.md)
+# takes none of these; its linker has no CFG support.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static", "-C", "control-flow-guard", "-C", "link-arg=/Brepro", "-C", "link-arg=/DEPENDENTLOADFLAG:0x800"]
+
+[target.aarch64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static", "-C", "control-flow-guard", "-C", "link-arg=/Brepro", "-C", "link-arg=/DEPENDENTLOADFLAG:0x800"]

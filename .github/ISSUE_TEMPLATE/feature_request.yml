@@ -1,0 +1,27 @@
+name: Feature request
+description: Suggest something MyClicker could do better.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        MyClicker aims to do one job well: "Everything you need. Nothing you don't." Requests that keep it small, private and safe have the best chance. It will never add network features, telemetry, or anything meant to hide automation from other software (anti-cheat bypass, stealth input).
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: Describe the task, not the solution. What's hard or impossible today?
+    validations:
+      required: true
+
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would help?
+      description: How you imagine it working, if you have an idea.
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: What do you do instead today?

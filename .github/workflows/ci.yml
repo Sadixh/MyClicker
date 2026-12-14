@@ -1,0 +1,95 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  # Same fixed timestamps as the release workflow, so a CI package of a
+  # commit can be compared byte for byte with the released one.
+  SOURCE_DATE_EPOCH: "0"
+
+# Third-party actions are pinned to full commit SHAs (tag in the comment);
+# Dependabot proposes updates.
+jobs:
+  windows:
+    name: Windows x64 MSVC (fmt, clippy, tests, package)
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # rustup on the runner reads rust-toolchain.toml and installs the pinned
+      # compiler with clippy and rustfmt on first use. The host is
+      # x86_64-pc-windows-msvc, the release target.
+      - name: Toolchain
+        run: |
+          rustup show
+          rustc -vV
+
+      - name: Format
+        run: cargo fmt --all -- --check
+
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: Tests
+        run: cargo test --workspace --locked
+
+      # Fails if the executable imports a networking library or lacks a
+      # release protection (ASLR, DEP, CFG, DependentLoadFlags, static CRT).
+      - name: Package
+        run: cargo xtask dist --target x86_64-pc-windows-msvc
+
+      - name: Installer
+        shell: pwsh
+        run: |
+          $iscc = & installer\get-innosetup.ps1
+          $ver = (cargo metadata --no-deps --format-version 1 --locked | ConvertFrom-Json).packages |
+            Where-Object name -eq 'myclicker' | Select-Object -ExpandProperty version
+          & $iscc /Qp /DAppVersion=$ver /DArch=x64 installer\myclicker.iss
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed" }
+          cargo xtask sums
+
+      - name: Size check
+        shell: pwsh
+        run: |
+          $exe = Get-Item dist\MyClicker-*-windows-x64.exe
+          $mb = [math]::Round($exe.Length / 1MB, 2)
+          "MyClicker.exe: $mb MB" | Tee-Object -Append $env:GITHUB_STEP_SUMMARY
+          if ($exe.Length -gt 10MB) { throw "Executable is over the 10 MB budget" }
+          Get-Content dist\SHA256SUMS.txt | Tee-Object -Append $env:GITHUB_STEP_SUMMARY
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: myclicker-windows-x64
+          path: |
+            dist/*.exe
+            dist/*.zip
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 14
+
+  core-portable:
+    name: Core tests (Linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup show
+      - run: cargo test -p myclicker-core --locked
