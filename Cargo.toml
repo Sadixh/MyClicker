@@ -26,7 +26,7 @@ serde = { version = "1.0.219", features = ["derive"] }
 serde_json = "1.0.140"
 accesskit = "0.25"
 accesskit_windows = "0.35"
-windows = "0.62"
+windows = "0.101"
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"

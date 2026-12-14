@@ -19,7 +19,7 @@ myclicker-core.workspace = true
 myclicker-engine.workspace = true
 accesskit.workspace = true
 accesskit_windows.workspace = true
-windows-numerics = "0.3"
+windows-numerics = "0.101"
 
 [target.'cfg(windows)'.dependencies.windows]
 workspace = true
