@@ -1,0 +1,64 @@
+name: Bug report
+description: Something doesn't work as it should.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time. For a security problem, please don't open an issue: follow SECURITY.md instead.
+
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Set the interval to ...
+        2. Press F6 ...
+        3. ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostics
+      description: In MyClicker, open Settings and choose "Copy diagnostics", then paste here. It lists the version, Windows build, displays and shortcut state. Folder names under your user profile are already shortened to %APPDATA%.
+      render: text
+    validations:
+      required: true
+
+  - type: dropdown
+    id: install
+    attributes:
+      label: How did you install MyClicker?
+      options:
+        - Installer
+        - Portable zip
+        - Built from source
+    validations:
+      required: true
+
+  - type: textarea
+    id: crash
+    attributes:
+      label: crash.txt (if MyClicker crashed)
+      description: If MyClicker closed unexpectedly, there may be a crash.txt in %APPDATA%\MyClicker. Please paste it here.
+      render: text
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checks
+      options:
+        - label: I'm using the latest release, or I've said which version I'm on.
+          required: true
+        - label: I've searched existing issues for this problem.
+          required: true

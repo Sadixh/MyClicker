@@ -1,0 +1,5 @@
+# LF everywhere, so builds and checksums do not depend on git's
+# line-ending settings (xtask also normalizes what it packages).
+* text=auto eol=lf
+*.ico binary
+*.png binary
