@@ -49,6 +49,9 @@ jobs:
       - name: Tests
         run: cargo test --workspace --locked
 
+      - name: Third-party notices up to date
+        run: cargo xtask notices --check
+
       # Fails if the executable imports a networking library or lacks a
       # release protection (ASLR, DEP, CFG, DependentLoadFlags, static CRT).
       - name: Package

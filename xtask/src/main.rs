@@ -6,9 +6,11 @@
 //!   resources, fix timestamps for reproducibility, and write the
 //!   executable, portable zip and SHA-256 checksums to `dist/`.
 //! * `sums`: rewrite `dist/SHA256SUMS.txt` (run after building the installer).
+//! * `notices [--check]`: regenerate (or verify) `THIRD_PARTY_NOTICES.txt`.
 //! * `checksums <files...>`: print SHA-256 lines for arbitrary files.
 
 mod imagefmt;
+mod notices;
 mod pe;
 mod raster;
 #[cfg(windows)]
@@ -32,6 +34,7 @@ fn main() -> ExitCode {
         Some("icon") => icon(),
         Some("dist") => dist(&args[1..]),
         Some("sums") => sums(),
+        Some("notices") => notices::run(&args[1..]),
         Some("checksums") => {
             for f in &args[1..] {
                 match sha256_file(Path::new(f)) {
@@ -42,7 +45,9 @@ fn main() -> ExitCode {
             Ok(())
         }
         _ => {
-            eprintln!("usage: cargo xtask <icon|dist [--target <triple>]|sums|checksums <files...>>");
+            eprintln!(
+                "usage: cargo xtask <icon|dist [--target <triple>] [--dev]|sums|notices [--check]|checksums <files...>>"
+            );
             return ExitCode::from(2);
         }
     };
@@ -243,10 +248,14 @@ fn dist(args: &[String]) -> Result<()> {
     );
     // CRLF in the zip's text files (for Notepad), whatever the checkout uses.
     let license = text_crlf(&fs::read(root.join("LICENSE")).map_err(|e| format!("LICENSE: {e}"))?);
+    let notices = text_crlf(
+        &fs::read(root.join("THIRD_PARTY_NOTICES.txt")).map_err(|e| format!("THIRD_PARTY_NOTICES.txt: {e}"))?,
+    );
     let exe_bytes = fs::read(&exe).map_err(|e| e.to_string())?;
     let entries = vec![
         zip::Entry { name: "MyClicker.exe".into(), data: exe_bytes },
         zip::Entry { name: "LICENSE.txt".into(), data: license },
+        zip::Entry { name: "THIRD_PARTY_NOTICES.txt".into(), data: notices },
         zip::Entry { name: "README.txt".into(), data: readme.into_bytes() },
     ];
     fs::write(&zip_path, zip::write(&entries)).map_err(|e| e.to_string())?;
