@@ -1,0 +1,91 @@
+name: ClickLab (real input)
+
+# Tests that send real mouse and keyboard input: the ignored shortcut tests
+# and every ClickLab scenario. They run only here, on a disposable
+# GitHub-hosted runner, never on a developer's own desktop by accident.
+# Start it by hand (Actions tab, or `gh workflow run clicklab.yml`).
+#
+# Hosted runners are shared virtual machines: timing and CPU figures from
+# them are noisy and are reported as such, not as the product's benchmarks.
+
+on:
+  workflow_dispatch:
+    inputs:
+      soak_secs:
+        description: "Length of the recording-sink soak run, in seconds"
+        default: "600"
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  SOURCE_DATE_EPOCH: "0"
+
+jobs:
+  clicklab:
+    name: Real-input tests on a hosted runner
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Toolchain
+        run: |
+          rustup show
+          rustc -vV
+
+      - name: Environment
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force bench | Out-Null
+          $os = Get-CimInstance Win32_OperatingSystem
+          $cpu = Get-CimInstance Win32_Processor | Select-Object -First 1
+          Add-Type -AssemblyName System.Windows.Forms
+          $screens = [System.Windows.Forms.Screen]::AllScreens | ForEach-Object { "$($_.Bounds.Width)x$($_.Bounds.Height) primary=$($_.Primary)" }
+          @(
+            "OS: $($os.Caption) $($os.Version) build $($os.BuildNumber)",
+            "CPU: $($cpu.Name), $($cpu.NumberOfLogicalProcessors) logical",
+            "Memory: $([math]::Round($os.TotalVisibleMemorySize / 1MB, 1)) GB",
+            "Screens: $($screens -join '; ')",
+            "Interactive: $([Environment]::UserInteractive)",
+            "Session: $((Get-Process -Id $PID).SessionId)"
+          ) | Tee-Object bench\environment.txt | Tee-Object -Append $env:GITHUB_STEP_SUMMARY
+
+      - name: Build release package and ClickLab
+        run: |
+          cargo xtask dist --target x86_64-pc-windows-msvc
+          cargo build --release --locked -p clicklab --target x86_64-pc-windows-msvc
+
+      - name: Shortcut tests that inject keystrokes
+        run: cargo test -p myclicker-engine --test hotkeys --locked -- --ignored --test-threads=1
+
+      - name: ClickLab, all scenarios
+        shell: pwsh
+        run: |
+          $exe = (Get-Item dist\MyClicker-*-windows-x64.exe).FullName
+          target\x86_64-pc-windows-msvc\release\clicklab.exe all $exe --runs 30 --out bench
+          if ($LASTEXITCODE -ne 0) { throw "ClickLab reported a failure ($LASTEXITCODE)" }
+
+      - name: Soak (recording sink, no input)
+        shell: pwsh
+        run: |
+          target\x86_64-pc-windows-msvc\release\clicklab.exe soak --long ${{ inputs.soak_secs }} --out bench
+          if ($LASTEXITCODE -ne 0) { throw "Soak reported a failure ($LASTEXITCODE)" }
+
+      - name: Summary
+        if: always()
+        shell: pwsh
+        run: Get-ChildItem bench\*.md | ForEach-Object { Get-Content $_ } | Add-Content $env:GITHUB_STEP_SUMMARY
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: clicklab-results
+          path: |
+            bench/
+            target/x86_64-pc-windows-msvc/release/clicklab.exe
+          retention-days: 30

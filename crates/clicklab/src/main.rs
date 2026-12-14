@@ -15,7 +15,8 @@
 //! clicklab all <MyClicker.exe>     everything
 //! clicklab soak [--long SECS]      long engine run with a recording sink (no real input)
 //!   --out DIR                      where to write clicklab-report.md/.json (default: .)
-//!   --runs N                       launches for startup (default 10) and idle (default 1)
+//!   --runs N                       launches for startup (default 10); idle uses N too
+//!                                  (default 1, at most 5 in app/all, 10 in measure)
 //! ```
 //!
 //! Modes that start MyClicker.exe refuse to run while any MyClicker window
@@ -355,7 +356,7 @@ mod win {
             if do_app {
                 push(Ok(ab.size()), "Executable");
                 push(ab.startup(args.runs.unwrap_or(10)), "Startup");
-                push(ab.idle(10, args.runs.unwrap_or(1)), "Idle resources");
+                push(ab.idle(10, args.runs.map_or(1, |n| n.min(5))), "Idle resources");
                 push(ab.active(10), "Clicking (real app)");
             }
             push(ab.interruptions(), "Stops on lock, sleep, display change and shutdown");

@@ -9,6 +9,7 @@ publish = false
 [dependencies]
 myclicker-core.workspace = true
 miniz_oxide = "0.8"
+serde_json.workspace = true
 sha2 = "0.10"
 
 [target.'cfg(windows)'.dependencies.windows]
