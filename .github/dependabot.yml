@@ -12,6 +12,12 @@ updates:
         patterns: ["accesskit*"]
       serde:
         patterns: ["serde*"]
+    ignore:
+      # accesskit_windows pins the windows crate; a newer windows release
+      # would put two copies of the bindings in the executable. Patch
+      # releases still come through. Lift this once accesskit_windows moves.
+      - dependency-name: "windows*"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
 
   - package-ecosystem: github-actions
     directory: /
