@@ -12,7 +12,7 @@ Only the latest release gets security fixes.
 
 ## What MyClicker does and doesn't do
 
-MyClicker is a local desktop app. It runs with your normal user rights, never asks for administrator access and makes no network connections; `cargo xtask dist` refuses to build a package whose executable imports a networking library. [docs/WINDOWS_APIS.md](docs/WINDOWS_APIS.md) lists every Windows API it uses and every file and registry value it touches.
+MyClicker is a local desktop app. It runs with your normal user rights and never asks for administrator access. It contains no networking code: no networking crates (`deny.toml` bans them) and no networking DLLs in its import table (`cargo xtask dist` refuses to package an executable that imports one). One caveat: the Import and Export dialogs are the standard Windows file dialogs, which load the shell extensions you have installed (a cloud-storage provider, for example) into the process while they're open; what those extensions do is up to them. [docs/WINDOWS_APIS.md](docs/WINDOWS_APIS.md) lists every Windows API MyClicker uses and every file and registry value it touches.
 
 It doesn't:
 
@@ -21,34 +21,41 @@ It doesn't:
 - hide its input: every event it sends is tagged (`dwExtraInfo = 0x4D59434C`, "MYCL") so other software can recognise it;
 - try to evade anti-cheat systems, antivirus or other security tools.
 
-Because it runs without elevation, Windows won't let it click into apps running as administrator, UAC prompts or the lock screen. That's by design.
+Because it runs without elevation, Windows won't let it click into apps running as administrator, UAC prompts or the lock screen. That's by design. Input to a secure screen (lock screen, UAC prompt) is refused outright and MyClicker stops with a message. Input to an elevated window is discarded silently: Windows still reports it as sent, so MyClicker can't tell. A successful `SendInput` means Windows accepted the input, not that the target received it.
 
 ## Threat model in brief
 
 | Input | Risk | Mitigation |
 |---|---|---|
-| `settings.json` | A damaged or hostile file | 1 MB size limit; strict JSON parsing with typed fields; every value range-checked; invalid profiles reset; an unreadable file is set aside and defaults are used. |
+| `settings.json` | A damaged or hostile file | 1 MB size limit; strict JSON parsing with typed fields; every value range-checked; invalid profiles reset. A file with invalid contents is renamed aside (`settings.invalid-<time>.json`) and defaults are used. A file that can't be read, or can't be set aside, is left exactly as it is and nothing is saved for the rest of that session. |
 | Imported profile files | A hostile file shared by someone else | Same limits as above, and an import is all-or-nothing: one invalid profile rejects the whole file. Imports can't change shortcuts or any other app setting. |
 | Command line | Unexpected options | Unknown options are refused with a message. No option starts clicking. |
-| DLLs next to the executable | A DLL planted in the folder MyClicker runs from (for example Downloads) | MyClicker calls `SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32)` before loading anything at runtime. MSVC release builds are linked with `/DEPENDENTLOADFLAG:0x800`, so even the DLLs it imports at startup come only from System32. Locally built GNU binaries don't have that linker protection. |
+| DLLs next to the executable | A DLL planted in the folder MyClicker runs from (for example Downloads) | Release builds (MSVC) are linked with `/DEPENDENTLOADFLAG:0x800`, so the DLLs MyClicker imports at startup come only from System32; `cargo xtask dist` refuses to package a release executable without it. MyClicker also calls `SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32)` for anything loaded later. Tested: with fake `wtsapi32.dll`, `dwmapi.dll` and `d2d1.dll` next to the 0.1.0 release executable, it ignored them and started normally. GNU builds lack the linker protection and did load a planted DLL in the same test, which is why they are never published. |
 | Clicking itself | Clicks that can't be stopped, or a button left held | Dedicated emergency-stop thread; buttons released on every exit path, including a crash; clicking stops on lock, sleep, user switch, display change (fixed point) and shutdown. |
 
-Release builds enable ASLR (high-entropy), DEP and, for MSVC builds, Control Flow Guard and a static C runtime.
+Release builds have ASLR (high-entropy), DEP, Control Flow Guard and a statically linked C runtime. Packaging checks all of these in the built file and fails if one is missing.
 
 ## Verifying downloads
 
-Every release has a `SHA256SUMS.txt`, and the release workflow publishes a signed build-provenance attestation that ties each file to the tag and workflow that built it.
+Every release has a `SHA256SUMS.txt`. Check a download against it:
 
 ```powershell
 Get-FileHash .\MyClicker-0.1.0-windows-x64-portable.zip -Algorithm SHA256
-gh attestation verify .\MyClicker-0.1.0-windows-x64-portable.zip --repo <owner>/<repo>
 ```
+
+When the release workflow runs in the public repository it also creates a signed build-provenance attestation tying each file to the tag and workflow run that built it. The release notes say whether a release has one. If it does, the [GitHub CLI](https://cli.github.com) can check it:
+
+```powershell
+gh attestation verify .\MyClicker-0.1.0-windows-x64-portable.zip --repo Sadixh/MyClicker
+```
+
+An attestation shows where and how a file was built. It doesn't show that the code is free of bugs or malicious behaviour.
 
 Builds are designed to be reproducible; [docs/BUILDING.md](docs/BUILDING.md#reproducible-builds) explains how to rebuild a release and compare.
 
 ## Code signing
 
-MyClicker's releases are **not code-signed** yet. Windows SmartScreen may warn that the publisher is unknown the first time you run it. The checksums and provenance attestation above are how to check that a download is genuine until signing is in place.
+MyClicker's releases are **not code-signed**. Windows SmartScreen may warn that the publisher is unknown the first time you run it. The checksums (and the attestation, where there is one) are how to check that a download is genuine. If you'd rather not run an unsigned file, build MyClicker from source ([docs/BUILDING.md](docs/BUILDING.md)).
 
 ## Antivirus
 

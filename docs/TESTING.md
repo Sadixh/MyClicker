@@ -4,14 +4,14 @@ MyClicker is tested at three levels: automated tests that run anywhere (`cargo t
 
 ## Automated tests
 
-`cargo test --workspace` runs 122 tests in a few seconds. None of them move the mouse.
+`cargo test --workspace` runs 129 tests in a few seconds, plus 2 ignored ones that inject keystrokes (below). None of them move the mouse. CI runs them on Windows with the MSVC release target, and the 62 platform-independent core tests on Linux.
 
 | Crate | Tests | What they cover |
 |---|---|---|
-| `myclicker-core` | 59 | Decimal parsing and unit conversion; settings validation and the limits; the scheduler under a virtual clock (deadlines, drift, skipped stalls, stop at every phase, button release on every exit, modifier wait, failure handling); shortcut rules; profile operations; the settings file (repairs, size limit, atomic writes, invalid and newer files, strict import); statistics. |
+| `myclicker-core` | 63 | Decimal parsing and unit conversion; settings validation and the limits; the scheduler under a virtual clock (deadlines, drift, skipped stalls, stop at every phase, button release on every exit including a failed release, modifier wait, failure handling); shortcut rules; profile operations; the settings file (repairs, size limit, atomic writes, invalid and newer files, files that can't be read, locked or set aside are never overwritten, strict import); statistics. |
 | `myclicker-engine` | 4 unit, 13 engine, 4 shortcut | The real engine thread and timer with a recording sink: exact counts on schedule, duration runs, countdown cancel, stop latency, no clicks after `stop()` returns, emergency stop from another thread, button released when stopped mid-press, no overlapping runs, start/stop stress, precise mode. Shortcuts: register, conflict and unregister; failed changes keep the old shortcut; suspend and resume; 200 register cycles without leaks. |
-| `myclicker` | 36 | Window state rules (validation, warnings, hints, conservative defaults); the UI toolkit (Tab order, Enter and arrow keys, click semantics, disabled and modal states, scrolling, accessibility actions, animations settling and switching off with reduced motion); the main and settings screens (every control named, starting by keyboard alone, settings locked while clicking); text editing; text contrast of at least 4.5:1 in the light and dark themes; path shortening in diagnostics. |
-| `xtask` | 6 | ICO and PNG writers, the deterministic zip, the PE checksum and import reader, line-ending normalisation. |
+| `myclicker` | 37 | Notification-area menu (Stop never starts a run, Start never stops one); window state rules (validation, warnings, hints, conservative defaults); the UI toolkit (Tab order, Enter and arrow keys, click semantics, disabled and modal states, scrolling, accessibility actions, animations settling and switching off with reduced motion); the main and settings screens (every control named, starting by keyboard alone, settings locked while clicking); text editing; text contrast of at least 4.5:1 in the light and dark themes; path shortening in diagnostics. |
+| `xtask` | 8 | ICO and PNG writers, the deterministic zip, the PE checksum and import reader, the release-protection check (an MSVC test binary must pass it; a GNU one must fail it), licence selection for the notices, line-ending normalisation. |
 
 The engine and shortcut tests use real Windows timers, threads and `RegisterHotKey`, so they need Windows. Shortcut tests register `Ctrl+Alt+Shift+F23` and `F24`, which nothing else uses, and run one at a time because shortcuts are system-wide.
 
@@ -23,7 +23,7 @@ Two shortcut tests are ignored by default because they press keys through `SendI
 cargo test -p myclicker-engine --test hotkeys -- --ignored
 ```
 
-They check that the emergency shortcut stops the engine with no UI thread involved, and that the start/stop shortcut toggles a run. They type `Ctrl+Alt+Shift+F23` and `F24` only, and the engine uses a recording sink, so nothing is clicked.
+They check that the emergency shortcut stops the engine with no UI thread involved, and that the start/stop shortcut toggles a run. They type `Ctrl+Alt+Shift+F23` and `F24` only, and the engine uses a recording sink, so nothing is clicked. Even so, run them only on a machine set aside for testing: injected keystrokes go to whatever has focus. The [ClickLab workflow](../.github/workflows/clicklab.yml) runs them on a disposable GitHub-hosted runner; for 0.1.0 both passed there.
 
 ## ClickLab
 
@@ -32,15 +32,20 @@ They check that the emergency shortcut stops the engine with no UI thread involv
 | Command | What it does | Moves the mouse |
 |---|---|---|
 | `clicklab target` | Opens the test window and prints each click; for trying things by hand. | No (you click) |
+| `clicklab measure <exe>` | Executable size, startup (`--runs` launches, default 10) and idle memory and CPU, window open and hidden. Sends no input and registers no shortcuts. | No |
 | `clicklab engine` | Coordinates and tagging, every button and click type, timing at 100 and 1,000 per second in both modes, stop latency, start/stop stress. | Yes, about 20 s |
-| `clicklab app <exe>` | Executable size, startup (10 launches), idle memory and CPU (window open and hidden), clicking through the real app with its shortcuts, the emergency key. | Yes, about 10 s |
+| `clicklab app <exe>` | Everything in `measure`, plus clicking through the real app with its shortcuts and the emergency key. | Yes, about 10 s |
 | `clicklab interrupt <exe>` | Lock, disconnect, suspend, display change and shutdown messages while clicking. | Yes, a few seconds |
 | `clicklab soak --long <secs>` | The real engine for a long run with a recording sink; drift, memory and CPU over time. | No |
 | `clicklab all <exe>` | `engine`, `app` and `interrupt` in one report. | Yes |
 
 Before anything moves, ClickLab registers Esc as its own emergency stop and refuses to run if it can't. Pressing Esc aborts the run at once. Every run checks at the end that no mouse button is still down.
 
-The app scenarios write their own settings in a temporary folder (`--settings-dir`) and use `Ctrl+Alt+Shift+F23` and `F24` as shortcuts, so your own settings are never touched.
+The app scenarios write their own settings in a temporary folder (`--settings-dir`) and use `Ctrl+Alt+Shift+F23` and `F24` as shortcuts, so your own settings are never touched. They refuse to run while any MyClicker window is open, so ClickLab can never measure, message or close your own copy.
+
+**Where to run the modes that move the mouse.** They click only inside ClickLab's window and check first that it's on top, but they take over the pointer and keyboard focus while they run. Use a machine or VM set aside for testing. For releases they run in the [ClickLab workflow](../.github/workflows/clicklab.yml) (`gh workflow run clicklab.yml`) on a disposable GitHub-hosted runner, which also runs a 10-minute soak and uploads the reports.
+
+Startup is timed with MyClicker's benchmarking option `--startup-probe <file>`: MyClicker writes its startup timings to the file after the first frame and exits. A probe run skips the one-copy-per-session check (so it can be timed repeatedly) and never saves settings.
 
 Results go to `clicklab-report.md` and `.json` in the `--out` folder. [BENCHMARKS.md](BENCHMARKS.md) has the latest figures.
 
@@ -87,8 +92,8 @@ Run before each release, on the release build.
 - [ ] Start with Windows on, then sign out and in: MyClicker is in the notification area and not clicking.
 - [ ] Restart Explorer: the notification-area icon comes back.
 - [ ] Start a second copy: the first one comes to the front.
-- [ ] Installer: install per user, start, uninstall (with and without deleting settings). Repeat for all users.
-- [ ] Portable zip from a fresh folder, with and without `myclicker.portable`.
+- [ ] Installer: install, start, uninstall interactively (with and without deleting settings).
+- [ ] Portable zip from a fresh folder, with and without `myclicker.portable` (with the marker: verified for 0.1.0 by script).
 
 **Accessibility and appearance**
 
@@ -98,6 +103,20 @@ Run before each release, on the release build.
 - [ ] Animation effects off (Settings, Accessibility, Visual effects): nothing animates.
 - [ ] Light, dark and System themes, and switching the Windows theme while open.
 
+## Installer
+
+Tested on the 0.1.0 release installer (Inno Setup 6.7.4), per user, silently, on Windows 11:
+
+- Install: no administrator rights used ("Administrative install mode: No"); program, `LICENSE.txt`, `THIRD_PARTY_NOTICES.txt` and uninstaller in `%LOCALAPPDATA%\Programs\MyClicker`; installed executable byte-identical to the standalone one; Start menu shortcut; uninstall entry in HKCU with name, version, publisher and icon; nothing in HKLM.
+- Upgrade while MyClicker was running hidden in the notification area: Restart Manager closed it (exit code 0) and the files were replaced.
+- Silent uninstall: program, shortcut, uninstall entry and a Start with Windows value removed; the settings folder kept.
+
+Not re-tested on the release installer: the interactive wizard pages, and the uninstaller's "delete settings?" question (both were exercised on an earlier development build of the same script).
+
+## Reproducibility
+
+Three CI builds of 0.1.0 on different GitHub-hosted runners (two CI runs and the ClickLab run) produced the identical executable, SHA-256 `7f3962aa62e0bd3c8edad49f806d5a2cf854f8fae452e8f432d1c98e219b8843`. The zip wasn't compared across runs (it is built deterministically from the executable and fixed text files). The installer embeds its build time, so it differs between builds.
+
 ## What isn't tested yet
 
-See the [release readiness report](RELEASE_READINESS.md#not-verified). In short: multiple monitors and non-100% scaling, real sleep and lock, the all-users install, the MSVC and ARM64 builds, Windows 10, and the tray menu commands.
+See the [release readiness report](RELEASE_READINESS.md#not-verified). In short: multiple monitors and non-100% scaling, real sleep and lock (only the messages), Windows 10, real-input runs on physical hardware with the release build, the interactive installer wizard, and the notification-area menu by hand.

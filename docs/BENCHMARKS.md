@@ -1,161 +1,125 @@
 # Benchmarks
 
-Every number here was measured on release builds with the ClickLab harness in `crates/clicklab`. None are estimates. Where a measurement has a weakness, it's listed next to the number.
+Every number here was measured, none estimated, on the **0.1.0 release executable**: the MSVC x64 build from CI (SHA-256 `7f3962aa62e0bd3c8edad49f806d5a2cf854f8fae452e8f432d1c98e219b8843`, 1,622,016 bytes). Two independent CI runs produced this same file. Each figure says how many samples it rests on; where there are few, only the median and the range or maximum are given, because a 99th percentile of 30 samples is just the maximum.
 
-## Test machine
+Two places were used:
 
-| | |
-|---|---|
-| CPU | Intel Core i5-9300H, 4 cores, 8 threads |
-| GPU | NVIDIA GeForce GTX 1650 (the only GPU Windows reports) |
-| Windows | Windows 11 Pro for Workstations, build 26300 |
-| Display | One 1920 × 1080 display at 100% scaling |
-| Build | Rust 1.100.1, `x86_64-pc-windows-gnu`, release profile (fat LTO, one codegen unit, stripped) |
-| Date | December 2026 |
+| | Development machine | GitHub-hosted runner |
+|---|---|---|
+| Used for | Size, startup, idle memory and CPU, the long run. Nothing that sends input. | Everything that sends real mouse and keyboard input. |
+| CPU | Intel Core i5-9300H, 4 cores, 8 threads | AMD EPYC 7763, 2 virtual CPUs (shared VM) |
+| Windows | Windows 11 Pro for Workstations, build 26300 | Windows Server 2025 Datacenter, build 26100 |
+| Display | 1920 × 1080 at 100% | 1024 × 768 at 100% (virtual) |
+| Conditions | In normal use, other applications open | Disposable VM; timing is noisy |
+| Date | 15 December 2026 | 14 December 2026 |
 
-The machine was in normal use, not isolated: other applications were open, and some runs overlapped with compiling (noted below).
+Real-input tests ran only on the hosted runner because they move the pointer and click: on a desktop someone is using they could click into other windows. See [TESTING.md](TESTING.md#clicklab).
 
-## How to run them
+**Sizes** use MB = 1,048,576 bytes, as Windows does. **Memory** is shown two ways. *Private bytes* is memory committed by MyClicker alone. *Working set* is the RAM the process is using right now, including pages of shared system DLLs (Direct2D, DirectWrite, UI Automation) that other programs use too; it's the figure Task Manager shows by default. Neither is "the" memory use; both are given.
 
-ClickLab opens a small topmost test window in the top-right corner of the main display and measures what actually arrives there. The engine and app scenarios send real mouse input: they move the pointer and click inside that window, for up to about 20 seconds at a time. Don't use the mouse while they run. Press Esc at any time to stop them.
+## Application (development machine)
 
-```powershell
-cargo build --release -p myclicker -p clicklab
-# Engine: real SendInput into the test window
-.\target\release\clicklab.exe engine --out bench
-# App: launches MyClicker.exe and measures it from outside
-.\target\release\clicklab.exe app .\target\release\MyClicker.exe --out bench\app
-# Lock, sleep, display and shutdown messages while clicking
-.\target\release\clicklab.exe interrupt .\target\release\MyClicker.exe --out bench\interrupt
-# 10 minutes of the real engine with a recording sink (no mouse input)
-.\target\release\clicklab.exe soak --long 600 --out bench\soak
-```
-
-Each run writes `clicklab-report.md` for people and `clicklab-report.json` for tools.
-
-**Sizes** use MB = 1,048,576 bytes, as Windows does.
-
-**Memory** is reported as private bytes (memory committed by the process alone). Working set is listed too, but it includes shared system DLLs such as Direct2D and DirectWrite that other processes are already using, so it overstates what MyClicker adds.
-
-**Percentiles** for gaps and stop times are exact (sorted samples). Engine lateness comes from the engine's own fixed-size histogram (10 µs buckets below 1 ms, 100 µs to 10 ms), so its percentiles are bucket upper edges: "0.010 ms" means "at most 10 µs".
-
-## Application
-
-`clicklab app` against `MyClicker.exe`, software renderer (the default).
+`clicklab measure MyClicker.exe --runs 30`. It starts MyClicker with temporary settings, sends no input and registers no shortcuts.
 
 | Measurement | Target | Result |
 |---|---|---|
-| Executable size | < 10 MB | 1.29 MB without resources (1,357,824 bytes); 1.34 MB as shipped with icon, manifest and version (1,401,856 bytes) |
-| Startup: process entry to first painted frame (10 launches) | < 500 ms | median 92.7 ms, p95 113.6 ms, max 113.6 ms |
-| Startup: launch to process exit, outside view (10 launches) | | median 154 ms, p95 209 ms |
-| Idle, window open, 10 s | < 15 MB, CPU ≈ 0 | private 13.8 MB, working set 37.4 MB, CPU 0.000% |
-| Idle, hidden in the notification area (`--tray`), 10 s | | private 3.0 MB, working set 19.8 MB, CPU 0.000% |
-| Clicking at 100 per second, 10 s | < 30 MB | private 14.5 MB, working set 38.9 MB, CPU 3.44% of one core (0.43% of the whole CPU) |
-| Start shortcut to first click | | 19.5 ms (one sample; includes the wait for modifier keys to be released) |
-| Click gaps at the window, 100 per second (n = 999) | | deviation from 10 ms: median 0.274, p95 0.693, p99 0.966, max 1.625 ms |
-| Emergency key to the last click | < 20 ms | 1 click arrived 0.77 ms after the key, then none; no button held |
-| Exit | | clean, exit code 0, settings saved |
+| Executable size | under 10 MB | 1.55 MB (1,622,016 bytes) |
+| Startup: process entry to first painted frame, 30 launches | under 500 ms | median 80.4 ms, p95 88.9 ms, max 154.6 ms |
+| Startup: launch to process exit, outside view, 30 launches | | median 128.7 ms, p95 216.3 ms, max 230.0 ms |
+| Idle with the window open, 10 launches, 10 s each | under 15 MB private, CPU about 0 | private: median 14.7 MB (13.6 to 14.9 MB); working set: median 35.2 MB (35.0 to 35.4 MB); CPU 0.000% in every launch |
+| Idle hidden in the notification area (`--tray`), 10 launches | | private 3.1 MB; working set 18.6 MB; CPU 0.000% |
+| Closing | | every launch exited cleanly with code 0 |
 
-A packaged executable with resources, from shortly before the final build, was spot-checked separately: 13.6 MB private and 0 ms of CPU time over 10 seconds idle, 89 ms to first paint.
+The idle private-memory target is met, but with little margin: the median is 14.7 MB against 15 MB. On the hosted runner the same file used 12.8 MB.
 
 ### Where startup time goes
 
-From `--startup-probe`, one launch, milliseconds since process entry:
+One launch of the release executable with `--startup-probe`, milliseconds since process entry:
 
-| Mark | ms |
+| Step | ms |
 |---|---|
-| COM initialised | 2.1 |
-| Window created | 4.2 |
-| Settings loaded | 4.3 |
-| Direct2D and DirectWrite factories | 6.3 |
-| Engine and shortcut threads started | 6.5 |
-| Theme, displays, accessibility, session notifications | 18.4 |
-| Notification icon added | 25.3 |
-| First layout | 27.2 |
-| First frame built | 45.8 |
-| First frame rendered | 76.2 |
+| COM initialised | 2.2 |
+| Window created | 8.8 |
+| Settings loaded | 9.0 |
+| Direct2D and DirectWrite factories | 10.4 |
+| Engine and shortcut threads started | 10.6 |
+| Theme, displays, accessibility, session notifications | 20.4 |
+| Notification icon added | 34.3 |
+| First layout | 38.9 |
+| First frame built | 63.1 |
+| First frame rendered | 110.5 |
 
-Rendering the first frame is the largest single step, about 30 ms, and includes creating the Direct2D render target.
+Rendering the first frame, which includes creating the Direct2D render target, is the largest step.
 
-### Renderer comparison
+## Clicking and stopping (hosted runner, real input)
 
-The same build, idle with the window open, measured with each Direct2D mode:
+`clicklab all MyClicker.exe --runs 30` and the keystroke-injecting shortcut tests, run by the [ClickLab workflow](../.github/workflows/clicklab.yml). ClickLab sends real `SendInput` events to its own test window and timestamps what arrives. Timing on a shared 2-CPU virtual machine is worse than on a desktop; read these as a lower bound on quality.
 
-| Renderer | Private memory | First paint | Loaded driver DLLs |
-|---|---|---|---|
-| Hardware (`--hardware`) | 52.8 MB idle, 53.3 MB clicking | 305 ms | `nvwgf2umx.dll`, `nvgpucomp64.dll` |
-| Software (default) | 13.1 to 13.8 MB | 93 ms | `D3D10Warp.dll` |
+### The app itself
 
-The hardware run also had one 33 ms gap between clicks at 100 per second, against a 1.6 ms worst case with the software renderer. One run of each isn't enough to blame the renderer for that, so treat it as an observation. The memory difference is consistent and is why software is the default. This was measured with an NVIDIA driver only; other GPUs will differ.
+| Measurement | Target | Result |
+|---|---|---|
+| Startup to first frame, 30 launches | under 500 ms | median 98.3 ms, p95 119.7 ms, max 183.0 ms |
+| Idle, window open, 5 launches | under 15 MB private | private 12.8 MB (12.7 to 12.8); working set 34.0 MB; CPU 0.000% |
+| Idle, hidden, 5 launches | | private 3.0 MB; working set 18.0 MB; CPU 0.000% |
+| Clicking at 100 per second through the real app, 10 s | under 30 MB private | private 13.6 MB, working set 35.7 MB, CPU 4.2% of one core |
+| Start shortcut to first click (1 sample) | | 37.9 ms (includes the wait for modifier keys to be released) |
+| Gaps between presses, 100 per second, n = 999 | | deviation from 10 ms: median 0.18, p95 0.51, max 6.17 ms |
+| Emergency key while clicking (1 trial) | clicking stops within 20 ms | no press arrived after the key; no button held |
 
-## Engine timing
+### Engine timing
 
-`clicklab engine`: the engine thread with real `SendInput` into the test window. Gap deviation is measured from the timestamps of the button messages the window receives.
+| Scenario | Delivered | Gap deviation from the period (median / p95 / max) | Drift | CPU, one core |
+|---|---|---|---|---|
+| 100/s, efficient | 500 of 500 | 0.18 / 0.45 / 1.00 ms | 0.39 ms over 5 s | 2.2% |
+| 100/s, precise | 500 of 500 | 0.02 / 0.11 / 0.43 ms | 0.05 ms | 12.7% |
+| 1,000/s, efficient | 2,000 of 2,000 | 0.25 / 0.50 / 1.53 ms | 0.30 ms over 2 s | 17.4% |
+| 1,000/s, precise | 2,000 of 2,000 | 0.01 / 0.08 / 1.05 ms | 0.07 ms | 86.5% |
 
-| Scenario | Clicks | Lateness vs deadline (p50 / p99) | Gap deviation (p50 / p95 / p99 / max) | Drift | CPU, one core |
-|---|---|---|---|---|---|
-| 100/s, efficient | 500 of 500 | 0.71 / 1.20 ms | 0.254 / 0.776 / 0.941 / 1.144 ms | 0.86 ms over 5 s | 3.1% |
-| 100/s, precise | 500 of 500 | 0.010 / 0.010 ms | 0.019 / 0.095 / 0.174 / 0.534 ms | 0.002 ms | 16.7% |
-| 1,000/s, efficient | 2,000 of 2,000 | 0.70 / 1.10 ms | 0.075 / 0.709 / 0.776 / 1.269 ms | 0.38 ms over 2 s | 18.2% |
-| 1,000/s, precise | 2,000 of 2,000 | 0.010 / 0.010 ms | 0.018 / 0.065 / 0.143 / 0.361 ms | 0.18 ms | 90.2% |
+CPU is for the whole ClickLab process, which also runs the test window that receives every click. At 1,000 per second in efficient mode the engine skipped 5 deadlines after short stalls, as designed (a deadline missed by half a period is skipped rather than made up with a burst), and still delivered all 2,000 clicks.
 
-CPU is for the whole ClickLab process, which includes the test window handling every click. MyClicker's own figure at 100 per second (3.44%, above) is in line.
+Other checks in the same run, all passed: five points across the test window arrived at the exact pixel and tagged (20 messages); left, right and middle, single and double, every press released; 200 start/stop cycles in 0.7 s with every press released.
 
-At 1,000 per second in efficient mode the engine skipped 5 deadlines after short stalls, as designed: a deadline missed by half a period is skipped instead of being made up with a burst. The run still delivered all 2,000 clicks. The report from that run marked it FAIL because the check then required zero skips, and computed drift as 5.38 ms by leaving the 5 skipped periods out of the ideal span. Both were harness mistakes, since fixed; the drift above (0.38 ms) is the same measurement with the skipped periods counted. The engine scenarios were not re-run after the fix, to avoid taking over the mouse again.
+### Stopping
 
-Other engine checks from the same run, all passed:
+| Path | n | Median | p95 | Max |
+|---|---|---|---|---|
+| `stop()` to engine idle, random moments at 200 clicks/s | 30 | 0.258 ms | 0.513 ms | 0.590 ms |
+| Stop request to buttons released (engine's own measure) | 30 | 0.021 ms | 0.269 ms | 0.284 ms |
 
-- **Coordinates.** Five points across the test window: all 20 button messages arrived at the exact pixel, all tagged.
-- **Buttons.** Left, right and middle, single and double: every press matched by a release.
-- **Start/stop stress.** 200 start/stop cycles in 0.8 s, 346 presses, every one released, none held at the end.
+No press arrived after `stop()` returned and no button was left held. The two shortcut tests that inject real keystrokes (`cargo test -p myclicker-engine --test hotkeys -- --ignored`) passed: the emergency shortcut stops the engine with no UI thread involved, and the start/stop shortcut toggles a run.
 
-## Stopping
+### Interruptions
 
-| Path | n | Median | p95 | p99 | Max |
-|---|---|---|---|---|---|
-| `stop()` call to engine idle, at random moments, 200 clicks/s | 30 | 0.256 ms | 0.636 ms | 0.646 ms | 0.646 ms |
-| Stop request to buttons released (engine's own measure) | 30 | 0.018 ms | 0.331 ms | 0.332 ms | 0.332 ms |
-| Emergency key (injected keystroke) to engine stopped | 20 | 1.682 ms | 1.849 ms | 2.068 ms | |
-
-No press arrived after `stop()` returned, and no button was left held in any run.
-
-The emergency-key figures come from the shortcut integration tests (`cargo test -p myclicker-engine --test hotkeys -- --ignored`), which inject real keystrokes. They were run on a **debug** build; a release build should be faster, but hasn't been measured this way. The release app measurement above (0.77 ms to the last click) agrees.
-
-## Interruptions
-
-`clicklab interrupt` starts MyClicker clicking at the test window, then sends each message Windows would send. All passed:
-
-| Event | Result |
-|---|---|
-| Session locked (`WTS_SESSION_LOCK`) | stopped |
-| Console disconnected, as on a user switch (`WTS_CONSOLE_DISCONNECT`) | stopped |
-| Suspend (`PBT_APMSUSPEND`) | stopped |
-| Display settings changed, with a fixed point | stopped |
-| Shutdown or sign-out requested (`WM_QUERYENDSESSION`) | stopped; last click 0.67 ms after the message |
-
-These are the messages, not the real events. A real lock and a real sleep were not performed; see the [release readiness report](RELEASE_READINESS.md).
+`clicklab interrupt` starts MyClicker clicking at the test window, then sends each message Windows would send. All five stopped clicking: session locked, console disconnected (user switch), suspend, display change with a fixed point, and shutdown or sign-out requested. These are the messages, not the real events; a real lock and a real sleep were not performed.
 
 ## Long run
 
-`clicklab soak --long 600`: the real engine thread, timer and scheduler for 10 minutes at 100 clicks per second, efficient timing, with a recording sink instead of `SendInput` so it doesn't move the mouse.
+`clicklab soak --long 600`: the real engine thread, timer and scheduler for 10 minutes at 100 clicks per second, efficient timing, with a recording sink instead of `SendInput` (so no input is sent). ClickLab built by CI with the release settings.
 
-| | Result |
+On the development machine:
+
+| Measurement | Result |
 |---|---|
-| Clicks | 60,008 scheduled, 60,008 delivered, 0 skipped, 0 failed |
-| Lateness vs deadline | median 0.56, p95 0.97, p99 1.10, max 2.26 ms |
-| Gap deviation | median 0.21, p95 0.66, p99 0.84, max 1.77 ms (histogram bucket edges) |
-| Drift over 10 minutes | 0.61 ms |
-| CPU | 0.12% of one core |
-| Private memory | 1.34 MB after 5 s, 1.29 MB at the end |
-| Buttons held at the end | none |
+| Clicks | 60,008 scheduled, 60,008 delivered; 0 skipped, 0 failed |
+| Engine lateness vs deadline, n = 60,008 | median 0.66 ms, p95 0.95 ms, p99 1.10 ms, max 2.38 ms |
+| Gap deviation from the 10 ms period, n = 60,007 | median 0.17 ms, p95 0.58 ms, p99 0.70 ms, max 2.17 ms |
+| Drift over 10 minutes | 0.78 ms |
+| CPU (ClickLab process) | 0.12% of one core |
+| Private memory | 1.21 MB at start, 1.30 MB after 5 s, 1.24 MB at the end |
 
-The machine was also compiling for part of this run, which probably explains the 2.26 ms maximum. An earlier 10-minute run reported memory growing by about 1 MB; that was ClickLab storing every gap in a growing list, not the engine. The harness now uses a fixed-size histogram, and the run above shows flat memory.
+Percentiles in the soak come from a log-bucket histogram (the upper edge of the bucket), as in the app's own statistics. Memory is ClickLab's, which runs the same engine code as MyClicker; it shows the engine doesn't grow over time.
+
+On the hosted runner the same 10-minute run delivered all 59,812 clicks, but the shared VM stalled often enough that 200 deadlines were skipped and the worst lateness was 36.5 ms; drift was 0.35 ms and memory stayed flat (1.27 MB after 5 s, 1.24 MB at the end).
+
+## Earlier development measurements
+
+Before the audit, the app was measured with a GNU development build on the development machine, including real-input runs there. Those builds aren't released and aren't described further, with one exception that hasn't been repeated on the release build: **the renderer comparison.** With `--hardware` (Direct2D on the GPU, NVIDIA GTX 1650 driver), idle private memory was about 53 MB and first paint 305 ms, against 13 to 14 MB and 93 ms with the default software renderer. That memory cost is why software rendering is the default. Other GPUs will differ.
 
 ## Not measured
 
-- Multiple monitors and scaling other than 100%. Only one display was available. Coordinate conversion is covered by unit tests, but not by a real multi-monitor run.
-- The MSVC build that CI produces. All numbers are from the GNU target; size and memory should be similar, but the first CI build needs checking.
-- ARM64.
-- Real sleep, lock and user switch (only the messages were simulated).
-- Hours-long runs, and runs at 1,000 per second for longer than 2 seconds.
-- Other hardware, and Windows 10.
+- Multiple monitors and scaling other than 100%. Coordinate conversion is unit-tested for four virtual-desktop layouts, including negative origins, but hasn't run on real multi-monitor hardware.
+- Real-input timing on physical hardware with the release build (only on the hosted VM).
+- Real sleep, lock and user switch (only the messages).
+- Windows 10, ARM64, and runs longer than 10 minutes.
+- The hardware renderer on the release build.

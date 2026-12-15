@@ -4,9 +4,9 @@ All notable changes to MyClicker are listed here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
-## [0.1.0] - not yet released
+## [0.1.0] - 2026-12-15
 
-The first version.
+The first version, published as a pre-release. Tested on Windows 11 only.
 
 ### Clicking
 
@@ -34,10 +34,13 @@ The first version.
 - Portable mode with a `myclicker.portable` marker file.
 - "Copy diagnostics" for bug reports, with profile folders shortened to `%APPDATA%`.
 
+- Settings that can't be read, or can't be set aside safely, are never overwritten; MyClicker says so and doesn't save for that session.
+
 ### Distribution
 
-- Portable zip and an Inno Setup installer script; SHA-256 checksums; reproducible packaging.
-- `cargo xtask dist` refuses to package an executable that imports a networking library.
+- x64 only, built with MSVC: ASLR, DEP, Control Flow Guard, static C runtime, and imported DLLs loaded from System32 only. `cargo xtask dist` checks these in the built file and refuses to package an executable that lacks one or imports a networking library.
+- Portable zip, per-user installer (no administrator prompt; Windows 10 1809 or later), SHA-256 checksums, third-party licence notices. Reproducible: separate CI builds give the identical executable.
+- Not code-signed.
 
 [Unreleased]: https://github.com/Sadixh/MyClicker/compare/v0.1.0...HEAD
 [0.1.0]: https://github.com/Sadixh/MyClicker/releases/tag/v0.1.0

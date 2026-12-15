@@ -91,11 +91,11 @@ The scheduler in `myclicker-core::runner` then follows a few rules.
 
 ### Timing
 
-Waits use a waitable timer created with `CREATE_WAITABLE_TIMER_HIGH_RESOLUTION`, available since Windows 10 version 1803. It wakes within a fraction of a millisecond and, unlike `timeBeginPeriod(1)`, doesn't raise the timer resolution for the whole system. Older systems fall back to a normal timer plus `timeBeginPeriod(1)`, which is held only while a run is active.
+Waits use a waitable timer created with `CREATE_WAITABLE_TIMER_HIGH_RESOLUTION`, available since Windows 10 version 1803. It wakes within a fraction of a millisecond and, unlike `timeBeginPeriod(1)`, doesn't raise the timer resolution for the whole system. Older systems would fall back to a normal timer plus `timeBeginPeriod(1)`, held only while a run is active; that path exists for robustness only, since the installer requires Windows 10 1809 or later and it hasn't been tested.
 
 Every wait also waits on a stop event. A stop request sets a flag and signals the event, so the engine wakes at once instead of finishing the current interval.
 
-*Precise timing* is opt-in. The engine sleeps until 1.5 ms before the deadline and then spins. Lateness drops from about 0.7 ms to about 10 µs, at the cost of CPU: 17% of one core at 100 clicks per second against 3% without it.
+*Precise timing* is opt-in. The engine sleeps until 1.5 ms before the deadline and then spins. On the release build (hosted runner, 100 clicks per second) median lateness drops from 0.31 ms to 0.01 ms, at the cost of CPU: 12.7% of one core against 2.2% for the test process. [BENCHMARKS.md](BENCHMARKS.md#engine-timing) has the details.
 
 ### Input
 
@@ -123,6 +123,7 @@ Settings are one JSON file with a schema version, kept in `%APPDATA%\MyClicker` 
 - **Writes are atomic.** Write to `settings.json.tmp`, flush, then rename over the old file. A crash mid-write can't leave a half-written file. Changes are saved 700 ms after the last edit.
 - **Reads are defensive.** Files over 1 MB are refused. Values out of range reset that profile to defaults. Invalid shortcuts fall back to the defaults. Each repair is reported to the user. A file that won't parse is renamed `settings.invalid-<time>.json`, not deleted, and MyClicker starts with defaults.
 - **Newer files are kept.** A file written by a newer version is copied to `settings.newer-<time>.json` before this version saves over it.
+- **Unreadable files are left alone.** If the file can't be read (locked, permissions), or can't be renamed or copied aside, MyClicker starts with what it could load, says so, and saves nothing for that session.
 - **Imports are strict.** An imported file must be a MyClicker export (or settings file) and every profile in it must be valid, or nothing is imported.
 
 ## The interface
@@ -141,7 +142,7 @@ AccessKit publishes the tree to UI Automation. Every control has a role, a name 
 
 ### Rendering
 
-Direct2D can render with the GPU or in software (WARP). We measured both on the test machine, which has an NVIDIA GeForce GTX 1650 and a 1080p display:
+Direct2D can render with the GPU or in software (WARP). We measured both on the development machine (NVIDIA GeForce GTX 1650, 1080p display) with a development build; the release build with software rendering uses 14.7 MB and reaches its first frame in 80 ms ([BENCHMARKS.md](BENCHMARKS.md)):
 
 | Renderer | Private memory, idle | Startup to first frame |
 |---|---|---|
