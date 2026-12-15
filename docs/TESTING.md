@@ -115,7 +115,7 @@ Not re-tested on the release installer: the interactive wizard pages, and the un
 
 ## Reproducibility
 
-Three CI builds of 0.1.0 on different GitHub-hosted runners (two CI runs and the ClickLab run) produced the identical executable, SHA-256 `7f3962aa62e0bd3c8edad49f806d5a2cf854f8fae452e8f432d1c98e219b8843`. The zip wasn't compared across runs (it is built deterministically from the executable and fixed text files). The installer embeds its build time, so it differs between builds.
+Five builds of 0.1.0 on different GitHub-hosted runners (three CI runs, the ClickLab run and the release run) produced the identical executable, SHA-256 `7f3962aa62e0bd3c8edad49f806d5a2cf854f8fae452e8f432d1c98e219b8843`. The portable zip from the release run is also byte-identical to the one from an earlier CI run. The installer embeds its build time, so it differs between builds.
 
 ## What isn't tested yet
 
