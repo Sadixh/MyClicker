@@ -5,9 +5,11 @@
 <h1 align="center">MyClicker</h1>
 
 <p align="center">
-  A small, precise auto clicker for Windows 10 and 11.<br>
-  No ads, accounts or telemetry. It never connects to the internet.
+  A small, precise auto clicker for Windows.<br>
+  No ads, accounts or telemetry, and no networking code.
 </p>
+
+> **Pre-release.** 0.1.0 is the first public version. It has been tested on Windows 11 with one display at 100% scaling; see [what hasn't been tested](docs/RELEASE_READINESS.md#not-verified) before relying on it.
 
 <p align="center">
   <img src="docs/screenshots/main-light.png" alt="MyClicker main window in the light theme, ready to click every 100 ms" width="270">
@@ -17,7 +19,9 @@
 
 MyClicker presses a mouse button for you at a steady interval. You choose how often, which button, how many times and where. It stops the moment you press Esc.
 
-It's a single 1.3 MB executable with no runtime to install. While the window is open it uses about 14 MB of private memory and no CPU at all; at 100 clicks per second it uses about 3% of one core. The numbers come from release builds on a real machine, and [BENCHMARKS.md](docs/BENCHMARKS.md) shows how they were taken.
+It's a single 1.6 MB executable with no runtime to install. With the window open it uses about 15 MB of private memory (35 MB working set) and no CPU; hidden in the notification area, about 3 MB. [BENCHMARKS.md](docs/BENCHMARKS.md) has every measurement, how it was taken and how many samples it rests on.
+
+**Requirements:** Windows 10 version 1809 or later, or Windows 11, on x64. Only Windows 11 has been tested so far.
 
 ## Features
 
@@ -37,7 +41,7 @@ It's a single 1.3 MB executable with no runtime to install. While the window is 
 An auto clicker that misbehaves can do real damage, so MyClicker is careful by default.
 
 - It never starts on its own. Starting with Windows opens it in the notification area and nothing more.
-- The emergency stop is always active while clicking and can't be removed, only changed. MyClicker refuses to start if it can't register that key. Stopping happens on a separate thread, so a busy window can't delay it; in tests, clicking stopped within about 2 ms of the key press.
+- The emergency stop is always active while clicking and can't be removed, only changed. MyClicker refuses to start if it can't register that key. Stopping happens on a separate thread, so a busy window can't delay it; in testing, a stop request took the engine idle in under 0.6 ms (30 trials), and no click arrived after the emergency key.
 - No button is ever left held. Every exit path releases buttons, including a crash on the clicking thread.
 - Clicking stops when you lock the PC, switch user, the system goes to sleep, the display layout changes while a fixed point is set, or Windows shuts down.
 - It waits until Ctrl, Alt, Shift and Win are released before the first click, so a shortcut can't turn into Ctrl+click.
@@ -45,9 +49,11 @@ An auto clicker that misbehaves can do real damage, so MyClicker is careful by d
 - The window title, the status panel, the Stop button and the notification icon all change while clicking. None of them relies on colour alone.
 - Above 50 button presses per second MyClicker shows a caution, and above 250 a stronger warning.
 
+**What it can't do.** Windows doesn't let a normal program click into windows running as administrator, User Account Control prompts or the lock screen. On the lock screen or a UAC prompt, MyClicker notices and stops. Clicks aimed at an administrator window are dropped by Windows without telling MyClicker, so its counter keeps going while nothing happens there.
+
 ## Privacy
 
-MyClicker makes no network connections. The executable doesn't import any networking library, which you can check with any PE viewer. It has no accounts, analytics, crash uploads or update checks. Settings stay in `%APPDATA%\MyClicker\settings.json`. If MyClicker ever crashes it writes `crash.txt` in the same folder, and that file goes nowhere unless you send it. "Copy diagnostics" in Settings puts a plain-text summary on your clipboard only when you ask for it.
+MyClicker contains no networking code: it uses no networking libraries, and its import table, which you can check with any PE viewer, has no networking DLLs. It has no accounts, analytics, crash uploads or update checks. (The Import and Export dialogs are the standard Windows file dialogs, which load your installed shell extensions while open; those are outside MyClicker's control.) Settings stay in `%APPDATA%\MyClicker\settings.json`. If MyClicker ever crashes it writes `crash.txt` in the same folder, and that file goes nowhere unless you send it. "Copy diagnostics" in Settings puts a plain-text summary on your clipboard only when you ask for it.
 
 ## Download and verify
 
@@ -57,9 +63,9 @@ Download the portable zip or the installer from the Releases page, along with `S
 Get-FileHash .\MyClicker-0.1.0-windows-x64-portable.zip -Algorithm SHA256
 ```
 
-The result must match the line for that file in `SHA256SUMS.txt`. Builds are designed to be reproducible: with the same tag, toolchain and target you should get byte-identical files. [BUILDING.md](docs/BUILDING.md) explains how, and what has been verified so far.
+The result must match the line for that file in `SHA256SUMS.txt`. Builds are reproducible: three separate CI builds of 0.1.0 produced the identical executable. [BUILDING.md](docs/BUILDING.md) explains how to rebuild and compare, and [SECURITY.md](SECURITY.md#verifying-downloads) how to check a build attestation where a release has one.
 
-**Code signing.** Releases are not code-signed yet. Windows SmartScreen may say the publisher is unknown when you first run MyClicker; "More info" then "Run anyway" lets it start. If your antivirus flags MyClicker, please don't disable the antivirus. Check the hash, then report the false positive to the antivirus vendor and open an issue here so others know.
+**Code signing.** Releases are not code-signed. Windows SmartScreen may warn that the publisher is unknown when you first run MyClicker. Check the hash before deciding whether to run it; if you'd rather not run an unsigned file, build it from source. If your antivirus flags MyClicker, please don't disable the antivirus: check the hash, report the false positive to the vendor, and open an issue here so others know.
 
 ## Using MyClicker
 
@@ -79,18 +85,18 @@ The result must match the line for that file in `SHA256SUMS.txt`. Builds are des
 
 ## Performance
 
-Measured on an Intel Core i5-9300H with Windows 11 and a single 1080p display at 100% scaling. Memory is private bytes; working set is listed in the benchmark report.
+The release executable, measured on an Intel Core i5-9300H with Windows 11 and one 1080p display at 100%, except the rows marked VM, which come from a GitHub-hosted runner (2 virtual CPUs) because they send real input. Details and caveats: [BENCHMARKS.md](docs/BENCHMARKS.md).
 
 | | Target | Measured |
 |---|---|---|
-| Executable size | under 10 MB | 1.3 MB |
-| Startup to first frame (median of 10) | under 500 ms | 93 ms |
-| Idle memory, window open | under 15 MB | 13.8 MB |
-| Idle memory, hidden in the notification area | | 3.0 MB |
-| Idle CPU | about 0 | 0 ms of CPU time over 10 s |
-| Memory while clicking at 100 per second | under 30 MB | 14.5 MB |
-| Emergency key to clicking stopped (p99 of 20) | under 20 ms | 2.1 ms |
-| Interval accuracy at 100 per second (p99 deviation) | | 0.97 ms, or 0.17 ms with precise timing |
+| Executable size | under 10 MB | 1.55 MB |
+| Startup to first frame, 30 launches | under 500 ms | median 80 ms, max 155 ms |
+| Idle, window open, 10 launches | under 15 MB private | 14.7 MB private (median), 35.2 MB working set |
+| Idle, hidden in the notification area | | 3.1 MB private, 18.6 MB working set |
+| Idle CPU | about 0 | 0.000% in every launch |
+| Clicking at 100 per second (VM) | under 30 MB private | 13.6 MB private, 4.2% of one core |
+| Stop request to engine idle, 30 trials (VM) | under 20 ms | median 0.26 ms, max 0.59 ms |
+| Interval accuracy at 100 per second, 499 gaps (VM) | | median deviation 0.18 ms (0.02 ms with precise timing), max 1.0 ms |
 
 ## Building
 
@@ -99,10 +105,10 @@ You need Rust (the version is pinned in `rust-toolchain.toml`). On Windows:
 ```powershell
 cargo build --release
 cargo test --workspace
-cargo xtask dist
+cargo xtask dist --target x86_64-pc-windows-msvc
 ```
 
-`cargo xtask dist` builds the release executable, embeds the icon, manifest and version information, and writes the executable, portable zip and checksums to `dist\`. [BUILDING.md](docs/BUILDING.md) covers toolchains, the installer and reproducible builds.
+`cargo xtask dist` builds the release executable, embeds the icon, manifest and version information, checks its security settings, and writes the executable, portable zip and checksums to `dist\`. Release packages need the MSVC toolchain. [BUILDING.md](docs/BUILDING.md) covers toolchains, the installer and reproducible builds.
 
 ## Documentation
 

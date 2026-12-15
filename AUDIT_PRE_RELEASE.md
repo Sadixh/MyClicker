@@ -148,3 +148,33 @@ The architecture is sound and appropriately small: a pure, well-tested core; an 
 ## Not yet verifiable
 
 Needs the MSVC artifact from CI, an interactive test desktop or hardware that isn't available here: MSVC binary properties and behaviour, the planted-DLL test on MSVC, multiple monitors and DPI scaling other than 100%, real sleep, lock and user switch, Windows 10, Narrator, the installer's interactive dialogs, all-users installation.
+
+## Remediation status
+
+Status after this pass. Evidence for each is in [FINAL_RELEASE_REPORT.md](FINAL_RELEASE_REPORT.md).
+
+| ID | Severity | Status | What changed |
+|---|---|---|---|
+| A1 | P1 | Fixed | Releases come only from the MSVC build in CI. `cargo xtask dist` refuses a release executable without ASLR (high entropy), DEP, CFG, `DependentLoadFlags = 0x800` or a static CRT; GNU packages must be requested with `--dev` and are named `-dev`. The release executable ignored planted DLLs in the same test the GNU build failed. Measurements redone on the release build. |
+| A2 | P1 | Fixed | The menu carries separate Start and Stop commands; `tray::action_for` only performs the action that was shown. Unit test. |
+| A3 | P1 | Fixed | README, SECURITY, BENCHMARKS, WINDOWS_APIS, RELEASE_READINESS and the About text rewritten from the release measurements; sample sizes stated; privacy claim scoped to "no networking code"; attestation described as conditional; Windows 11 named as the only tested version. |
+| A4 | P2 | Fixed | New `LoadOutcome::Protected`: I/O errors and failed set-aside or copy leave the file untouched and disable saving for the session, with an accurate message; the backup name is shown only when it exists. Three tests (folder in place of the file, locked file, newer file whose copy fails). |
+| A5 | P2 | Fixed | `held` is cleared only after a successful release. Test. |
+| A6 | P2 | Fixed | Message now names secure screens; docs explain the silent UIPI drop. |
+| A7 | P2 | Fixed | Installer `MinVersion=10.0.17763`; docs say Windows 11 is the only tested version. |
+| A8 | P2 | Fixed | All-users mode removed from the installer. |
+| A9 | P2 | Fixed | ClickLab refuses to start MyClicker while any MyClicker window exists and only messages windows of its own child process; new `measure` mode sends no input. Real-input scenarios moved to a hosted-runner workflow. |
+| A10 | P2 | Fixed | Actions pinned to commit SHAs (latest releases), Inno Setup 6.7.4 pinned by SHA-256, attestation only when the repository is public, ARM64 dropped, release notes from `docs/releases/<tag>.md`, pre-release flag for 0.x tags. Shortcut tests confirmed working on hosted runners. |
+| A11 | P2 | Fixed | Covered by A3. |
+| A12 | P3 | Fixed | Engine setup runs under `catch_unwind`; the final release is guarded too, so the thread always reports and goes idle. |
+| A13 | P3 | Fixed | Before each fixed-point press the engine compares the virtual-desktop bounds with those at the start and stops with "displays changed" if they differ. |
+| A14 | P3 | Fixed | Requests and replies carry a sequence number; stale replies are discarded. |
+| A15 | P3 | Fixed | The crash note goes to the settings folder in use, resolved once at startup. |
+| A16 | P3 | Fixed | Clipboard reads are bounded by `GlobalSize`; the block is freed if the clipboard doesn't take it. |
+| A17 | P3 | Fixed | Device loss triggers a repaint, bounded by the existing repaint limit. |
+| A18 | P3 | No change | No lifecycle message was found that can arrive while the state is borrowed. |
+| A19 | P3 | Documented | BUILDING.md says to start from an empty `dist\`; CI always does. |
+| A20 | P3 | Fixed | The `signtool remove` advice was removed. |
+| A21 | P3 | Documented | `--startup-probe` is described as a benchmarking option in TESTING.md and ClickLab. |
+
+New during remediation: third-party licence notices (`THIRD_PARTY_NOTICES.txt`, generated and checked in CI, shipped in the zip and installer).

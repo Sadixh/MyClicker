@@ -5,17 +5,19 @@ Everything MyClicker asks of Windows, and every file and registry value it reads
 ## Permissions
 
 - **Runs as the signed-in user.** The manifest asks for `asInvoker` with `uiAccess="false"`. MyClicker never requests administrator rights, installs no service or driver, and changes no system settings.
-- **No network.** The executable imports no networking library (no `ws2_32`, `winhttp`, `wininet` or similar). You can confirm this with any PE viewer, for example `dumpbin /imports MyClicker.exe`.
+- **No networking code.** The executable imports no networking library (no `ws2_32`, `winhttp`, `wininet` or similar), and packaging refuses one. You can confirm this with any PE viewer, for example `dumpbin /imports MyClicker.exe`. The Import and Export dialogs are the standard Windows file dialogs; while one is open, Windows loads your installed shell extensions (such as cloud-storage providers) into the process, and MyClicker doesn't control what they do.
 - **No keyboard or mouse hooks.** Global shortcuts use `RegisterHotKey`, which delivers only the registered combinations. MyClicker never sees other keystrokes or mouse events.
 - **No process access.** MyClicker doesn't open, read or write other processes, and doesn't inject code anywhere.
 
 One consequence of running without elevation: Windows blocks input from a normal process into windows of a higher integrity level (User Interface Privilege Isolation). MyClicker can't click into an app running as administrator, Task Manager, UAC prompts or the lock screen. That's intended; asking for `uiAccess` or elevation to get around it would be a security risk.
 
+How MyClicker notices: when the lock screen or a UAC prompt is showing, `SendInput` fails and MyClicker stops after three failed clicks in a row and shows "Stopped: clicks blocked". Input aimed at an elevated window is different: Windows discards it but `SendInput` still reports success, so MyClicker can't detect it and keeps counting clicks that the target never receives.
+
 ## Imported libraries
 
-From the import table of the release executable (GNU build):
+From the import table of the 0.1.0 release executable (MSVC x64):
 
-`kernel32`, `ntdll`, `user32`, `advapi32`, `shell32`, `ole32`, `oleaut32`, `combase`, `d2d1`, `dwrite`, `dwmapi`, `winmm`, `wtsapi32`, `uiautomationcore`, `api-ms-win-shcore-scaling-l1-1-1`, `api-ms-win-core-synch-l1-2-0`, `bcryptprimitives` (random numbers for Rust's hash maps) and `msvcrt` (the GNU target's C runtime). An MSVC build links the C runtime statically instead of `msvcrt`.
+`kernel32`, `ntdll`, `user32`, `advapi32`, `shell32`, `ole32`, `oleaut32`, `combase`, `d2d1`, `dwrite`, `dwmapi`, `winmm`, `wtsapi32`, `uiautomationcore`, `api-ms-win-shcore-scaling-l1-1-1`, `api-ms-win-core-synch-l1-2-0` and `bcryptprimitives` (random numbers for Rust's hash maps). No delay-loaded DLLs. The C runtime is linked statically, so there's no `vcruntime140.dll` or `ucrtbase.dll` dependency. Imports that aren't Windows "known DLLs" (`d2d1`, `dwrite`, `dwmapi`, `winmm`, `wtsapi32`, `uiautomationcore`, `bcryptprimitives`) are loaded from System32 only, because the executable's `DependentLoadFlags` is `LOAD_LIBRARY_SEARCH_SYSTEM32`.
 
 ## APIs by purpose
 
@@ -28,7 +30,7 @@ From the import table of the release executable (GNU build):
 | `GetAsyncKeyState` | Checking that Ctrl, Alt, Shift and Win are up before the first click. |
 | `SetCursorPos` | Moving the pointer when you nudge a picked point with the arrow keys. |
 | `CreateWaitableTimerExW`, `SetWaitableTimer`, `WaitForMultipleObjects`, `CreateEventW`, `SetEvent` | Interruptible high-resolution waits between clicks. |
-| `timeBeginPeriod`, `timeEndPeriod` | Only on Windows 10 before version 1803, which lacks high-resolution waitable timers; held only during a run. |
+| `timeBeginPeriod`, `timeEndPeriod` | Fallback if a high-resolution waitable timer can't be created (Windows 10 before version 1803, which the installer doesn't support); held only during a run. |
 | `SetThreadPriority` | Raising the engine thread to `THREAD_PRIORITY_HIGHEST` while it runs. |
 
 ### Shortcuts
