@@ -76,7 +76,7 @@ Two builds of the same commit, with the same toolchain and target, should produc
 - The zip writer uses fixed dates and a fixed file order.
 - Text files that get packaged (the manifest, the licence) are normalised to fixed line endings, so git's line-ending settings don't matter.
 
-**Verified so far:** three CI builds on separate GitHub-hosted runners, from the same `MyClicker` sources with the MSVC target, produced byte-identical executables (see [TESTING.md](TESTING.md#reproducibility)); and, earlier, an incremental and a clean GNU build on one machine. **Not verified:** a rebuild outside GitHub's runners, and the installer. Inno Setup records the build time in the installer, so the installer isn't expected to be reproducible.
+**Verified so far:** five builds on separate GitHub-hosted runners (CI, ClickLab and release runs), from the same `MyClicker` sources with the MSVC target, produced byte-identical executables (see [TESTING.md](TESTING.md#reproducibility)); and, earlier, an incremental and a clean GNU build on one machine. **Not verified:** a rebuild outside GitHub's runners, and the installer. Inno Setup records the build time in the installer, so the installer isn't expected to be reproducible.
 
 To check a release yourself: check out the tag, run `cargo xtask dist` with the same target as the release (MSVC x64), and compare the executable's line in `dist\SHA256SUMS.txt` with the one on the release page (the installer line will differ).
 
