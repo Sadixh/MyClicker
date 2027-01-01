@@ -1,13 +1,13 @@
 ; MyClicker installer (Inno Setup 6).
 ;
 ; Build after `cargo xtask dist`:
-;   iscc /DAppVersion=0.1.0 /DArch=x64 installer\myclicker.iss
+;   iscc /DAppVersion=0.2.0 /DArch=x64 installer\myclicker.iss
 ;   cargo xtask sums
 ;
 ; Tested with Inno Setup 6.7.4, per-user mode (see docs/BUILDING.md#installer).
 
 #ifndef AppVersion
-  #define AppVersion "0.1.0"
+  #define AppVersion "0.2.0"
 #endif
 #ifndef Arch
   #define Arch "x64"

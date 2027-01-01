@@ -2,7 +2,8 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    # Release branches are checked before they are merged.
+    branches: [main, "quality-*"]
   pull_request:
   workflow_dispatch:
 
@@ -66,6 +67,17 @@ jobs:
           & $iscc /Qp /DAppVersion=$ver /DArch=x64 installer\myclicker.iss
           if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed" }
           cargo xtask sums
+
+      # Upgrades from the published 0.1.0, on this disposable machine. It never
+      # starts clicking.
+      - name: Install, upgrade, start and uninstall
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download v0.1.0 --repo "${{ github.repository }}" --pattern "MyClicker-*-setup.exe" --dir previous
+          if ($LASTEXITCODE -ne 0) { throw "could not download the previous installer" }
+          ./installer/smoke-test.ps1 -Previous (Get-Item previous\*.exe).FullName
 
       - name: Size check
         shell: pwsh
