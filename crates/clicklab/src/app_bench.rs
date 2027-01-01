@@ -19,6 +19,7 @@ use windows::Win32::System::ProcessStatus::{
     GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX,
 };
 use windows::Win32::System::Threading::GetProcessTimes;
+use windows::Win32::System::WindowsProgramming::QueryProcessCycleTime;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput, VIRTUAL_KEY, VK_CONTROL,
     VK_MENU, VK_SHIFT,
@@ -102,6 +103,15 @@ fn cpu_ns(c: &Child) -> u64 {
     // SAFETY: valid process handle and out-pointers.
     let _ = unsafe { GetProcessTimes(handle(c), &mut a, &mut b, &mut k, &mut u) };
     ft(k) + ft(u)
+}
+
+/// CPU cycles used so far. `GetProcessTimes` counts whole 15.6 ms ticks, which
+/// is far too coarse for short bursts of work a hundred times a second.
+fn cycles(c: &Child) -> u64 {
+    let mut n = 0;
+    // SAFETY: valid process handle and out-pointer.
+    let _ = unsafe { QueryProcessCycleTime(handle(c), &mut n) };
+    n
 }
 
 fn mb(b: usize) -> String {
@@ -411,7 +421,9 @@ impl AppBench<'_> {
             let _ = close_app(c);
             return Err("MyClicker did not start clicking after its start shortcut".into());
         }
+        let cycles_before = cycles(&c);
         let (one, all) = cpu_over(&c, secs);
+        let mcycles = (cycles(&c) - cycles_before) as f64 / secs as f64 / 1e6;
         let m = memory(&c);
         let ev = self.target.take();
         if self.abort.is_set() {
@@ -438,6 +450,7 @@ impl AppBench<'_> {
             mb(m.peak_working_set),
             mb(m.private)
         ));
+        s.line(format!("CPU cycles while clicking: {mcycles:.1} million per second"));
         s.line(format!("{} presses received in the {secs} s window", downs.len()));
         s.line(summary_line("Gap between presses at the window", &gs));
         s.line(summary_line("Gap deviation from 10 ms", &ds));
@@ -456,6 +469,7 @@ impl AppBench<'_> {
         s.set("working_set", json!(m.working_set));
         s.set("private", json!(m.private));
         s.set("cpu_one_core_pct", json!(one));
+        s.set("mcycles_per_s", json!(mcycles));
         s.set("gaps", summary_json(&gs));
         s.set("gap_deviation", summary_json(&ds));
         s.set("presses_after_emergency", json!(late.len()));

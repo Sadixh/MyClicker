@@ -191,3 +191,75 @@ fn start_stop_shortcut_toggles() {
     assert!(engine.wait_idle(Duration::from_secs(2)));
     assert_eq!(engine.last_report().unwrap().stop_reason, Some(StopReason::Hotkey));
 }
+
+/// Presses or releases one key.
+fn key(vk: u16, up: bool) {
+    use windows::Win32::UI::Input::KeyboardAndMouse::*;
+    let input = INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 {
+            ki: KEYBDINPUT {
+                wVk: VIRTUAL_KEY(vk),
+                wScan: 0,
+                dwFlags: if up { KEYEVENTF_KEYUP } else { KEYBD_EVENT_FLAGS(0) },
+                time: 0,
+                dwExtraInfo: 0,
+            },
+        },
+    };
+    // SAFETY: one valid INPUT.
+    unsafe { SendInput(&[input], std::mem::size_of::<INPUT>() as i32) };
+}
+
+#[test]
+#[ignore = "injects keystrokes; run with --ignored on an interactive desktop"]
+fn holding_the_shortcut_clicks_until_it_is_released() {
+    let _serial = serial();
+    let (svc, engine, rx, rec) = service();
+    svc.set(Slot::StartStop, Some(Hotkey::new(Mods::NONE, F24))).unwrap();
+    svc.set_hold(true).unwrap();
+    let plan = ClickPlan {
+        period_ns: 5_000_000,
+        button: MouseButton::Left,
+        kind: ClickKind::Single,
+        hold_ns: 0,
+        stop: StopCondition::Never,
+        target: Target::Cursor,
+        start_delay_ns: 0,
+        precise_timing: false,
+    };
+    let mut latencies = Vec::new();
+    for _ in 0..30 {
+        rec.clear();
+        key(F24, false);
+        assert_eq!(rx.recv_timeout(Duration::from_secs(2)), Ok(HotkeyEvent::StartStop { stopped: false }));
+        svc.held().run(
+            &mut (),
+            |()| {
+                engine.start(plan).unwrap();
+            },
+            |()| engine.stop(StopReason::Hotkey),
+        );
+        // Keyboards repeat a held key; that must not start or stop anything.
+        for _ in 0..4 {
+            std::thread::sleep(Duration::from_millis(10));
+            key(F24, false);
+        }
+        assert!(engine.is_active(), "stopped while the key was down");
+        let t = Instant::now();
+        key(F24, true);
+        assert!(engine.wait_idle(Duration::from_secs(2)));
+        latencies.push(t.elapsed().as_nanos() as u64);
+        let n = rec.ops().len();
+        assert!(n >= 5, "{n} clicks in 40 ms");
+        std::thread::sleep(Duration::from_millis(20));
+        assert_eq!(rec.ops().len(), n, "clicked after the release");
+    }
+    assert!(rx.try_recv().is_err(), "a repeated key was taken for a new press");
+    let s = myclicker_core::stats::summarize(&latencies);
+    println!(
+        "key release -> engine stopped: p50 {} p99 {}",
+        myclicker_core::stats::fmt_ms(s.p50_ns),
+        myclicker_core::stats::fmt_ms(s.p99_ns)
+    );
+}

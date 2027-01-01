@@ -1,7 +1,7 @@
 //! Everything the window shows, and the rules for editing it. No Windows
 //! calls here, so the editing and validation rules are unit tested.
 
-use myclicker_core::hotkey::HotkeyRole;
+use myclicker_core::hotkey::{Hotkey, HotkeyRole};
 use myclicker_core::model::{
     Caution, ClickPlan, ClickSettings, Issue, LocationMode, MAX_COORD, MAX_COUNT, MAX_HOLD_MS, MAX_START_DELAY_S,
     RepeatMode, ScreenRect,
@@ -215,9 +215,13 @@ pub struct State {
     pub menu: Option<Menu>,
     pub capture: Option<HotkeyRole>,
     pub shortcut_msg: [Option<ShortcutMsg>; 2],
+    /// The "Reset settings" button was pressed and waits for an answer.
+    pub confirm_reset: bool,
     /// Whether the start/stop shortcut is currently registered.
     pub start_stop_registered: bool,
     pub run: RunView,
+    /// The run lasts only while the shortcut is held.
+    pub hold_run: bool,
     pub last: Option<LastRun>,
     pub toast: Option<Toast>,
     pub autostart: bool,
@@ -248,8 +252,10 @@ impl State {
             menu: None,
             capture: None,
             shortcut_msg: [None, None],
+            confirm_reset: false,
             start_stop_registered: false,
             run: RunView::Idle,
+            hold_run: false,
             last: None,
             toast: None,
             autostart: false,
@@ -260,6 +266,11 @@ impl State {
             picking: None,
             version: env!("CARGO_PKG_VERSION"),
         }
+    }
+
+    /// The registered shortcut that clicks while held, if hold mode is on.
+    pub fn hold_key(&self) -> Option<Hotkey> {
+        self.settings.hotkeys.hold_key().filter(|_| self.start_stop_registered)
     }
 
     pub fn click(&self) -> &ClickSettings {

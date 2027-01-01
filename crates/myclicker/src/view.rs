@@ -36,6 +36,9 @@ pub enum Effect {
     BeginCapture(HotkeyRole),
     CancelCapture,
     SetHotkey(HotkeyRole, Option<Hotkey>),
+    SetHold(bool),
+    /// Everything except the profiles back to defaults.
+    ResetSettings,
     PickPoint,
     CancelPick,
     Import,
@@ -148,6 +151,7 @@ fn header(ui: &mut Ui<'_>, s: &mut State, fx: &mut Vec<Effect>) {
     if s.page == Page::Settings {
         if ui.icon_button(id("h.back"), Rect::new(PAD - 6.0, 12.0, 32.0, 32.0), Icon::Back, "Back", true) {
             s.page = Page::Main;
+            s.confirm_reset = false;
             if s.capture.is_some() {
                 fx.push(Effect::CancelCapture);
             }
@@ -281,10 +285,11 @@ fn status_card(ui: &mut Ui<'_>, s: &State, rect: Rect) {
             "Clicking".into(),
             Some(true),
             format!("{} {}", group_thousands(clicks), if clicks == 1 { "click" } else { "clicks" }),
-            format!(
-                "{stop_key} stops instantly{}",
-                shortcut.as_ref().map(|k| format!(" · {k} to stop")).unwrap_or_default()
-            ),
+            match &shortcut {
+                Some(k) if s.hold_run => format!("Release {k} to stop · {stop_key} stops instantly"),
+                Some(k) => format!("{stop_key} stops instantly · {k} to stop"),
+                None => format!("{stop_key} stops instantly"),
+            },
             format_elapsed(elapsed_ns),
         ),
     };
@@ -415,6 +420,7 @@ fn main_body(ui: &mut Ui<'_>, s: &mut State, fx: &mut Vec<Effect>, top: f32) -> 
     match s.click().repeat.mode {
         RepeatMode::UntilStopped => {
             let txt = match s.settings.hotkeys.start_stop.filter(|_| s.start_stop_registered) {
+                Some(k) if s.settings.hotkeys.hold => format!("Clicks for as long as you hold {k}."),
                 Some(k) => format!("Clicks until you press Stop, {k} or {}.", s.settings.hotkeys.emergency_stop),
                 None => format!("Clicks until you press Stop or {}.", s.settings.hotkeys.emergency_stop),
             };
@@ -660,6 +666,23 @@ fn settings_body(ui: &mut Ui<'_>, s: &mut State, fx: &mut Vec<Effect>, top: f32)
 
     heading(ui, &mut y, "Shortcuts", id("st.h.shortcuts"));
     y = shortcut_row(ui, s, fx, HotkeyRole::StartStop, y);
+    let hold = s.settings.hotkeys.hold;
+    let can_hold = s.settings.hotkeys.start_stop.is_some_and(|k| k.can_hold());
+    if ui.switch(
+        id("st.hold"),
+        Rect::new(PAD, y, INNER_W, 48.0),
+        "Hold to click",
+        Some(if can_hold {
+            "Clicks only while you hold the start/stop shortcut."
+        } else {
+            "Needs a function key on its own, such as F6, for start/stop."
+        }),
+        hold,
+        can_hold && s.capture.is_none() && !s.run.is_active(),
+    ) {
+        fx.push(Effect::SetHold(!hold));
+    }
+    y += 48.0 + 10.0;
     y = shortcut_row(ui, s, fx, HotkeyRole::EmergencyStop, y);
     let note = "Shortcuts work while MyClicker is minimized. The emergency stop is active only while clicking and always wins.";
     y += ui.paragraph(Some(id("st.hk.note")), Rect::new(PAD, y, INNER_W, 40.0), note, CAPTION, t.text_secondary);
@@ -716,7 +739,55 @@ fn settings_body(ui: &mut Ui<'_>, s: &mut State, fx: &mut Vec<Effect>, top: f32)
     if ui.button(id("st.diag"), b2, &Btn::new("Copy diagnostics", Kind::Secondary).icon(Icon::Copy).style(BODY)) {
         fx.push(Effect::CopyDiagnostics);
     }
+    y += ROW_H + 8.0;
+    let idle = !s.run.is_active() && s.capture.is_none();
+    if s.confirm_reset && idle {
+        y += ui.paragraph(
+            Some(id("st.reset.text")),
+            Rect::new(PAD, y + 2.0, INNER_W, 40.0),
+            "Reset theme, shortcuts and window options? Your profiles stay as they are.",
+            BODY,
+            t.text,
+        ) + 8.0;
+        let (b1, b2) = Rect::new(PAD, y, INNER_W, ROW_H).split_left((INNER_W - 8.0) / 2.0, 8.0);
+        if ui.button(id("st.reset.yes"), b1, &Btn::new("Reset", Kind::Primary)) {
+            s.confirm_reset = false;
+            fx.push(Effect::ResetSettings);
+        }
+        if ui.button(id("st.reset.no"), b2, &Btn::new("Cancel", Kind::Secondary)) {
+            s.confirm_reset = false;
+        }
+    } else {
+        let r = Rect::new(PAD, y, INNER_W, ROW_H);
+        let b = Btn::new("Reset settings", Kind::Secondary).icon(Icon::Reset).style(BODY).enabled(idle);
+        if ui.button(id("st.reset"), r, &b) {
+            s.confirm_reset = true;
+            ui.mem.set_focus(Some(id("st.reset.no")), ui.mem.focus_visible);
+        }
+    }
     y += ROW_H + 22.0;
+
+    heading(ui, &mut y, "Help", id("st.h.help"));
+    let start = s.settings.hotkeys.start_stop.map_or("Start".to_string(), |k| k.to_string());
+    let stop = s.settings.hotkeys.emergency_stop;
+    let how = if s.hold_key().is_some() {
+        format!("Set the interval, point at the target and hold {start}. Release it to stop.")
+    } else {
+        format!("Set the interval, point at the target and press {start}. Press it again to stop.")
+    };
+    for (i, text) in [
+        how,
+        format!("{stop} always stops at once, whatever is on screen."),
+        "To click one spot while you move the mouse, set the location to Fixed point.".to_string(),
+        "No clicks in a program that runs as administrator? Windows blocks them on purpose.".to_string(),
+    ]
+    .iter()
+    .enumerate()
+    {
+        let nid = sub(id("st.help"), i as u64);
+        y += ui.paragraph(Some(nid), Rect::new(PAD, y, INNER_W, 40.0), text, CAPTION, t.text_secondary) + 5.0;
+    }
+    y += 17.0;
 
     heading(ui, &mut y, "About", id("st.h.about"));
     let about = format!("MyClicker {} · MIT License", s.version);
@@ -771,6 +842,7 @@ fn footer(ui: &mut Ui<'_>, s: &State, fx: &mut Vec<Effect>, top: f32) {
             (Ok(_), _, _) if key.is_none() => {
                 format!("{} stops instantly while clicking", s.settings.hotkeys.emergency_stop)
             }
+            (Ok(_), _, _) if let Some(k) = s.hold_key() => format!("Hold {k} to click from anywhere"),
             (Ok(_), _, _) => {
                 format!("{} starts and stops from anywhere", key.map(|k| k.to_string()).unwrap_or_default())
             }
@@ -1061,6 +1133,8 @@ pub fn build(ui: &mut Ui<'_>, s: &mut State, height: f32) -> ViewOut {
             s.menu = None;
         } else if s.picking.is_some() {
             fx.push(Effect::CancelPick);
+        } else if s.confirm_reset {
+            s.confirm_reset = false;
         } else if s.page == Page::Settings && s.capture.is_none() {
             s.page = Page::Main;
         }
@@ -1198,6 +1272,54 @@ mod tests {
         // Escape closes the menu.
         frame(&mut mem, &mut s, Event::Key { vk: vk::ESCAPE, mods: KeyMods::default() });
         assert_eq!(s.menu, None);
+    }
+
+    fn act(mem: &mut Memory, s: &mut State, target: u64) -> Vec<Effect> {
+        frame(mem, s, Event::Action { target, action: crate::ui::UiAction::Click }).1.effects
+    }
+
+    #[test]
+    fn hold_mode_is_offered_and_explained() {
+        let mut mem = Memory::default();
+        let mut s = state();
+        s.page = Page::Settings;
+        assert_eq!(act(&mut mem, &mut s, id("st.hold")), vec![Effect::SetHold(true)]);
+        // Not with a shortcut that cannot be held.
+        s.settings.hotkeys.start_stop = Some(Hotkey::parse("Ctrl+Alt+S").unwrap());
+        assert_eq!(act(&mut mem, &mut s, id("st.hold")), vec![]);
+        s.settings.hotkeys = Default::default();
+        s.settings.hotkeys.hold = true;
+        s.page = Page::Main;
+        let (out, _) = frame(&mut mem, &mut s, Event::None);
+        for text in ["Hold F6 to click from anywhere", "Clicks for as long as you hold F6."] {
+            assert!(out.draw.texts().contains(&text), "{text}");
+        }
+        s.run = RunView::Running { clicks: 1, elapsed_ns: NS_PER_S };
+        s.hold_run = true;
+        let (out, _) = frame(&mut mem, &mut s, Event::None);
+        assert!(out.draw.texts().contains(&"Release F6 to stop · Esc stops instantly"));
+        // Without the shortcut there is nothing to hold.
+        s.run = RunView::Idle;
+        s.start_stop_registered = false;
+        let (out, _) = frame(&mut mem, &mut s, Event::None);
+        assert!(!out.draw.texts().iter().any(|t| t.starts_with("Hold F6")));
+    }
+
+    #[test]
+    fn reset_settings_asks_first() {
+        let mut mem = Memory::default();
+        let mut s = state();
+        s.page = Page::Settings;
+        assert_eq!(act(&mut mem, &mut s, id("st.reset")), vec![]);
+        assert!(s.confirm_reset);
+        assert_eq!(act(&mut mem, &mut s, id("st.reset.no")), vec![]);
+        assert!(!s.confirm_reset);
+        act(&mut mem, &mut s, id("st.reset"));
+        frame(&mut mem, &mut s, Event::Key { vk: vk::ESCAPE, mods: KeyMods::default() });
+        assert!(!s.confirm_reset && s.page == Page::Settings, "Esc answers no and stays on the page");
+        act(&mut mem, &mut s, id("st.reset"));
+        assert_eq!(act(&mut mem, &mut s, id("st.reset.yes")), vec![Effect::ResetSettings]);
+        assert!(!s.confirm_reset);
     }
 
     #[test]

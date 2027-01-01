@@ -1,0 +1,46 @@
+{
+  "schema": 1,
+  "activeProfile": "Kept profile",
+  "profiles": [
+    {
+      "name": "Kept profile",
+      "interval": {
+        "value": 100,
+        "unit": "ms"
+      },
+      "button": "left",
+      "clickType": "single",
+      "repeat": {
+        "mode": "untilStopped",
+        "count": 100,
+        "duration": {
+          "value": 30,
+          "unit": "s"
+        }
+      },
+      "location": {
+        "mode": "cursor",
+        "x": 0,
+        "y": 0
+      },
+      "startDelaySeconds": 0,
+      "pressDurationMs": 0,
+      "preciseTiming": false
+    }
+  ],
+  "hotkeys": {
+    "startStop": "F6",
+    "startStopCleared": false,
+    "emergencyStop": "Esc"
+  },
+  "appearance": {
+    "theme": "system"
+  },
+  "window": {
+    "closeToTray": false,
+    "alwaysOnTop": true,
+    "advancedOpen": false,
+    "x": 752,
+    "y": 128
+  }
+}

@@ -19,7 +19,7 @@ use myclicker_core::hotkey::{Hotkey, HotkeyRole, Mods, is_modifier_key, vk};
 use myclicker_core::model::LocationMode;
 use myclicker_core::runner::EndReason;
 use myclicker_core::stats::fmt_ms;
-use myclicker_core::store::{self, LoadOutcome, Settings, ThemePreference};
+use myclicker_core::store::{self, LoadOutcome, Settings, ThemePreference, WindowSettings};
 use myclicker_engine::display;
 use myclicker_engine::hotkeys::{HotkeyEvent, HotkeyService, Slot};
 use myclicker_engine::input::EXTRA_INFO_TAG;
@@ -64,6 +64,7 @@ const TIMER_LIVE: usize = 2;
 const TIMER_SAVE: usize = 3;
 const TIMER_CARET: usize = 4;
 const TIMER_TOAST: usize = 5;
+const TIMER_TIP: usize = 6;
 
 static STARTED: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
 static MARKS: Mutex<Vec<(&'static str, f64)>> = Mutex::new(Vec::new());
@@ -201,7 +202,7 @@ pub struct App {
     cursor: Cursor,
     tracking_mouse: bool,
     high_surrogate: Option<u16>,
-    timers: [bool; 6],
+    timers: [bool; 7],
     caret_last_activity: Instant,
     paint_repaints: u32,
     told_about_tray: bool,
@@ -383,7 +384,7 @@ impl App {
             cursor: Cursor::Arrow,
             tracking_mouse: false,
             high_surrogate: None,
-            timers: [false; 6],
+            timers: [false; 7],
             caret_last_activity: Instant::now(),
             paint_repaints: 0,
             told_about_tray: false,
@@ -581,8 +582,13 @@ impl App {
             clipboard_set,
             caret_activity,
             editing,
+            tip_due,
             ..
         } = out;
+        match tip_due {
+            Some(d) => self.set_timer(TIMER_TIP, d.as_millis() as u32 + 1),
+            None => self.kill_timer(TIMER_TIP),
+        }
         if painted {
             let update = TreeUpdate {
                 nodes,
@@ -803,12 +809,30 @@ impl App {
             Ok(()) => {
                 self.s.start_stop_registered = true;
                 self.s.shortcut_msg[0] = None;
+                self.apply_hold(self.s.settings.hotkeys.hold);
             }
             Err(e) => {
                 let msg = format!("{k}: {e}. Choose another shortcut.");
                 self.s.shortcut_msg[0] = Some(ShortcutMsg { text: msg.clone(), error: true });
                 self.toast(format!("The {k} shortcut is not available. {e}."), ToastKind::Error);
             }
+        }
+    }
+
+    /// Turns hold to click on or off, as far as the shortcut allows it.
+    fn apply_hold(&mut self, on: bool) {
+        let Some(svc) = &self.hotkeys else { return };
+        let on = on && self.s.settings.hotkeys.start_stop.is_some_and(|k| k.can_hold());
+        let on = match svc.set_hold(on) {
+            Ok(()) => on,
+            Err(e) => {
+                self.toast(format!("Hold to click is not available. {e}."), ToastKind::Error);
+                false
+            }
+        };
+        if self.s.settings.hotkeys.hold != on {
+            self.s.settings.hotkeys.hold = on;
+            self.mark_dirty();
         }
     }
 
@@ -880,6 +904,13 @@ impl App {
                         self.s.settings.hotkeys.start_stop = hk;
                         self.s.start_stop_registered = hk.is_some();
                         self.mark_dirty();
+                        if self.s.settings.hotkeys.hold && !hk.is_some_and(|k| k.can_hold()) {
+                            self.apply_hold(false);
+                            self.s.shortcut_msg[idx] = Some(ShortcutMsg {
+                                text: "Hold to click is now off. It needs a function key on its own.".into(),
+                                error: false,
+                            });
+                        }
                     }
                     Err(e) => {
                         let restored = svc.set(Slot::StartStop, old).is_ok();
@@ -965,10 +996,12 @@ impl App {
                 self.s.last = None;
                 self.s.menu = None;
                 self.s.run = RunView::Starting;
+                self.s.hold_run = false;
                 self.set_timer(TIMER_LIVE, 100);
                 self.update_tray(true);
                 self.set_title();
-                if !self.visible() {
+                // Not for every press of a held shortcut.
+                if !self.visible() && self.s.hold_key().is_none() {
                     self.tray.notify("Clicking started", &format!("Press {emergency} to stop."));
                 }
             }
@@ -980,6 +1013,49 @@ impl App {
             }
         }
         self.invalidate();
+    }
+
+    /// The start/stop shortcut was pressed while nothing was running.
+    fn start_from_shortcut(&mut self) {
+        let held = match &self.hotkeys {
+            Some(h) if self.s.hold_key().is_some() => h.held(),
+            _ => return self.start(),
+        };
+        held.run(
+            self,
+            |a| {
+                a.start();
+                a.s.hold_run = a.engine.is_active();
+            },
+            |a| a.stop(StopReason::Hotkey),
+        );
+    }
+
+    /// Everything except the profiles and the window position back to
+    /// defaults.
+    fn reset_settings(&mut self) {
+        if self.engine.is_active() || self.s.capture.is_some() {
+            return;
+        }
+        let old = &self.s.settings;
+        let window = WindowSettings { x: old.window.x, y: old.window.y, ..Default::default() };
+        self.s.settings = Settings { profiles: old.profiles.clone(), window, ..Default::default() };
+        self.s.shortcut_msg = [None, None];
+        if let Some(h) = &self.hotkeys {
+            let _ = h.set(Slot::StartStop, None);
+        }
+        self.apply_hold(false);
+        self.register_start_stop();
+        self.refresh_theme();
+        self.deferred.push(Deferred::Topmost(false));
+        let autostart = !self.s.autostart || platform::set_autostart(false).is_ok();
+        self.s.autostart = platform::autostart_enabled();
+        self.mark_dirty();
+        if !autostart {
+            self.toast("Settings reset, but \"Start with Windows\" couldn't be turned off", ToastKind::Error);
+        } else if self.s.start_stop_registered {
+            self.toast("Settings reset. Your profiles are unchanged.", ToastKind::Success);
+        }
     }
 
     fn sync_run(&mut self) {
@@ -1140,6 +1216,8 @@ impl App {
             }
             Effect::CancelCapture => self.end_capture(),
             Effect::SetHotkey(role, hk) => self.apply_hotkey(role, hk),
+            Effect::SetHold(on) => self.apply_hold(on),
+            Effect::ResetSettings => self.reset_settings(),
             Effect::PickPoint => self.deferred.push(Deferred::Pick),
             Effect::CancelPick => self.deferred.push(Deferred::CancelPick),
             Effect::Import => self.deferred.push(Deferred::Import),
@@ -1341,6 +1419,7 @@ impl App {
             WM_MOUSELEAVE => {
                 self.tracking_mouse = false;
                 self.mem.mouse = None;
+                self.kill_timer(TIMER_TIP);
                 if self.last_hot.is_some() {
                     self.last_hot = None;
                     self.invalidate();
@@ -1452,6 +1531,10 @@ impl App {
                         }
                         self.invalidate();
                     }
+                    TIMER_TIP => {
+                        self.kill_timer(TIMER_TIP);
+                        self.invalidate();
+                    }
                     TIMER_SAVE => self.save(),
                     TIMER_CARET => {
                         if self.caret_last_activity.elapsed() > Duration::from_secs(10) {
@@ -1481,7 +1564,7 @@ impl App {
             WM_HOTKEY_EVENT => {
                 if wp.0 == 0 && !self.engine.is_active() {
                     if self.s.capture.is_none() && self.s.picking.is_none() {
-                        self.start();
+                        self.start_from_shortcut();
                     }
                 } else {
                     self.sync_run();

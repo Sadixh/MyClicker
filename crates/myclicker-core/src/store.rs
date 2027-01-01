@@ -53,11 +53,25 @@ pub struct HotkeySettings {
     pub start_stop: Option<Hotkey>,
     /// Emergency stop; always set.
     pub emergency_stop: Hotkey,
+    /// Click only while the start/stop shortcut is held down, instead of
+    /// starting and stopping with one press each.
+    pub hold: bool,
+}
+
+impl HotkeySettings {
+    /// The key to hold, if hold-to-click is on and the shortcut allows it.
+    pub fn hold_key(&self) -> Option<Hotkey> {
+        self.start_stop.filter(|h| self.hold && h.can_hold())
+    }
 }
 
 impl Default for HotkeySettings {
     fn default() -> Self {
-        HotkeySettings { start_stop: Some(Hotkey::DEFAULT_START_STOP), emergency_stop: Hotkey::DEFAULT_EMERGENCY }
+        HotkeySettings {
+            start_stop: Some(Hotkey::DEFAULT_START_STOP),
+            emergency_stop: Hotkey::DEFAULT_EMERGENCY,
+            hold: false,
+        }
     }
 }
 
@@ -118,6 +132,8 @@ struct WireHotkeys {
     start_stop_cleared: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     emergency_stop: Option<String>,
+    #[serde(default)]
+    hold: bool,
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -216,6 +232,7 @@ impl Settings {
                 start_stop: self.hotkeys.start_stop.map(|h| h.config_string()),
                 start_stop_cleared: self.hotkeys.start_stop.is_none(),
                 emergency_stop: Some(self.hotkeys.emergency_stop.config_string()),
+                hold: self.hotkeys.hold,
             },
             appearance: WireAppearance { theme: self.theme },
             window: self.window,
@@ -272,7 +289,12 @@ impl Settings {
         Ok((
             Settings {
                 profiles,
-                hotkeys: HotkeySettings { start_stop, emergency_stop: emergency },
+                hotkeys: HotkeySettings {
+                    start_stop,
+                    emergency_stop: emergency,
+                    // Meaningless with a shortcut that cannot be held.
+                    hold: wire.hotkeys.hold && start_stop.is_some_and(|h| h.can_hold()),
+                },
                 theme: wire.appearance.theme,
                 window: wire.window,
             },
@@ -478,6 +500,38 @@ mod tests {
         assert_eq!(back, s);
         assert!(json.contains("\"schema\": 1"));
         assert!(json.contains("\"startStop\": \"Ctrl+Alt+F8\""));
+    }
+
+    /// A settings file saved by MyClicker 0.1.0 (one profile renamed).
+    #[test]
+    fn settings_of_0_1_0_carry_over() {
+        let (s, repairs) =
+            Settings::from_json(include_str!("../../../installer/testdata/settings-0.1.0.json")).unwrap();
+        assert!(repairs.is_empty(), "{repairs:?}");
+        assert_eq!(s.profiles.active().name, "Kept profile");
+        assert!(s.window.always_on_top && !s.hotkeys.hold);
+    }
+
+    #[test]
+    fn hold_mode_is_remembered_where_it_makes_sense() {
+        // Files written before hold mode existed.
+        let old = Settings::default().to_json().replace("\"hold\": false", "\"unknown\": 1");
+        assert!(!old.contains("hold\""));
+        assert!(!Settings::from_json(&old).unwrap().0.hotkeys.hold);
+
+        let mut s = Settings::default();
+        s.hotkeys.hold = true;
+        let (back, repairs) = Settings::from_json(&s.to_json()).unwrap();
+        assert_eq!((&back, repairs.len()), (&s, 0));
+        assert_eq!(back.hotkeys.hold_key(), s.hotkeys.start_stop);
+
+        // A shortcut that cannot be held, or none.
+        for key in [Some(Hotkey::parse("Ctrl+Alt+S").unwrap()), None] {
+            s.hotkeys.start_stop = key;
+            assert_eq!(s.hotkeys.hold_key(), None);
+            let (back, _) = Settings::from_json(&s.to_json()).unwrap();
+            assert_eq!((back.hotkeys.start_stop, back.hotkeys.hold), (key, false));
+        }
     }
 
     #[test]

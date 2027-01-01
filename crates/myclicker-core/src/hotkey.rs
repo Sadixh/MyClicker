@@ -407,6 +407,15 @@ impl Hotkey {
         Ok(warnings)
     }
 
+    /// Whether clicking can run for as long as this shortcut is held down.
+    ///
+    /// Only function keys on their own qualify. A held Ctrl, Alt or Shift
+    /// would turn every click into a modified click, and Pause reports its
+    /// release immediately.
+    pub fn can_hold(&self) -> bool {
+        self.mods.is_empty() && matches!(self.key, vk::F1..=vk::F24)
+    }
+
     /// Parses `Ctrl+Shift+F6`-style text (case-insensitive, `+` separated).
     pub fn parse(text: &str) -> Result<Hotkey, ParseHotkeyError> {
         let err = || ParseHotkeyError(text.to_string());
@@ -565,6 +574,16 @@ mod tests {
             f6.validate(HotkeyRole::StartStop, Some(f6)),
             Err(HotkeyError::Duplicate(HotkeyRole::EmergencyStop))
         );
+    }
+
+    #[test]
+    fn only_plain_function_keys_can_be_held() {
+        for s in ["F6", "F1", "F13", "F24"] {
+            assert!(hk(s).can_hold(), "{s}");
+        }
+        for s in ["Ctrl+F6", "Shift+F6", "Alt+F6", "Pause", "ScrollLock", "PrintScreen", "Ctrl+Alt+S", "Esc"] {
+            assert!(!hk(s).can_hold(), "{s}");
+        }
     }
 
     #[test]

@@ -106,7 +106,7 @@ mod win {
         let mut it = std::env::args().skip(1);
         let mode =
             it.next().ok_or(
-                "usage: clicklab <target|engine|measure|app|interrupt|all|soak> [MyClicker.exe] [--long SECS] [--runs N] [--out DIR]",
+                "usage: clicklab <target|engine|measure|app|active|interrupt|all|soak> [MyClicker.exe] [--long SECS] [--runs N] [--out DIR]",
             )?;
         let mut a = Args { mode, exe: None, out: PathBuf::from("."), long_secs: 0, runs: None };
         while let Some(x) = it.next() {
@@ -257,7 +257,7 @@ mod win {
             );
             return i32::from(sections.iter().any(|s| s.passed == Some(false)));
         }
-        if matches!(args.mode.as_str(), "measure" | "app" | "interrupt" | "all")
+        if matches!(args.mode.as_str(), "measure" | "app" | "active" | "interrupt" | "all")
             && crate::app_bench::other_instance_running()
         {
             eprintln!(
@@ -272,11 +272,13 @@ mod win {
         let do_engine = matches!(args.mode.as_str(), "engine" | "all");
         let do_app = matches!(args.mode.as_str(), "app" | "all");
         let do_interrupt = do_app || args.mode == "interrupt";
-        if !do_engine && !do_interrupt {
+        // Only the clicking section, repeated, to compare builds.
+        let do_active = args.mode == "active";
+        if !do_engine && !do_interrupt && !do_active {
             eprintln!("unknown mode {}", args.mode);
             return 2;
         }
-        if do_interrupt && args.exe.is_none() {
+        if (do_interrupt || do_active) && args.exe.is_none() {
             eprintln!("give the path to MyClicker.exe");
             return 2;
         }
@@ -348,7 +350,7 @@ mod win {
                 push(b.timing(&name, 20_000_000, n, false), &name);
             }
         }
-        if do_interrupt {
+        if do_interrupt || do_active {
             // MyClicker uses Ctrl+Alt+Shift+F23/F24 here, so Esc stays ClickLab's abort key.
             let exe = args.exe.clone().unwrap_or_default();
             let dir = std::env::temp_dir().join(format!("clicklab-{}", std::process::id()));
@@ -359,7 +361,13 @@ mod win {
                 push(ab.idle(10, args.runs.map_or(1, |n| n.min(5))), "Idle resources");
                 push(ab.active(10), "Clicking (real app)");
             }
-            push(ab.interruptions(), "Stops on lock, sleep, display change and shutdown");
+            if do_active {
+                for _ in 0..args.runs.unwrap_or(1) {
+                    push(ab.active(10), "Clicking (real app)");
+                }
+            } else {
+                push(ab.interruptions(), "Stops on lock, sleep, display change and shutdown");
+            }
             let _ = std::fs::remove_dir_all(&dir);
         }
         drop(push);

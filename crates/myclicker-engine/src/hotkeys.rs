@@ -4,21 +4,31 @@
 //! but wait for them. When a stop shortcut fires, this thread stops the engine
 //! directly, so stopping never depends on the UI thread being responsive.
 //! No keyboard hook is installed: MyClicker never sees other keystrokes.
+//!
+//! In hold mode the start/stop shortcut starts a run when it is pressed, and
+//! this thread stops the engine when the key is released. Windows does not
+//! report the release of a registered shortcut, so while the key is down (and
+//! only then) the thread asks for the state of that one key every
+//! millisecond. Where that state is unavailable, such as on the lock screen,
+//! Windows reports the key as up, which stops the clicking.
 
 use crate::engine::{EngineHandle, StopReason};
+use crate::timer::Timer;
 use myclicker_core::hotkey::{Hotkey, Mods};
 use std::fmt;
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{ERROR_HOTKEY_ALREADY_REGISTERED, GetLastError, LPARAM, WPARAM};
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    HOT_KEY_MODIFIERS, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, MOD_WIN, RegisterHotKey, UnregisterHotKey,
+    GetAsyncKeyState, HOT_KEY_MODIFIERS, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, MOD_WIN, RegisterHotKey,
+    UnregisterHotKey,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetMessageW, MSG, PM_NOREMOVE, PeekMessageW, PostThreadMessageW, WM_APP, WM_HOTKEY, WM_QUIT,
+    GetMessageW, MSG, PM_NOREMOVE, PM_REMOVE, PeekMessageW, PostThreadMessageW, WM_APP, WM_HOTKEY, WM_QUIT,
 };
 
 /// Which shortcut.
@@ -47,6 +57,7 @@ impl Slot {
 pub enum HotkeyEvent {
     /// Start/stop pressed. `stopped` is true if this press stopped a run
     /// (already done by the hotkey thread); otherwise the app should start one.
+    /// In hold mode the app must then start with [`Held::run`].
     StartStop {
         /// The press stopped an active run.
         stopped: bool,
@@ -81,7 +92,11 @@ impl std::error::Error for RegisterError {}
 enum Cmd {
     Set(Slot, Option<Hotkey>),
     Suspend(bool),
+    Hold(bool),
 }
+
+/// How often a held key is checked. Bounds how late a release is noticed.
+const HOLD_CHECK_NS: u64 = 1_000_000;
 
 const WM_COMMAND_READY: u32 = WM_APP + 1;
 
@@ -96,6 +111,8 @@ pub struct HotkeyService {
     /// of the request they answer, so a late reply to a request that already
     /// timed out is never taken as the answer to a newer one.
     replies: Mutex<(Receiver<Reply>, u64)>,
+    /// True from the press to the release of the shortcut in hold mode.
+    held: Arc<AtomicBool>,
     join: Option<JoinHandle<()>>,
 }
 
@@ -147,6 +164,8 @@ struct ThreadState {
     wanted: [Option<Hotkey>; 2],
     active: [Option<Hotkey>; 2],
     suspended: bool,
+    /// Present while hold mode is on.
+    hold: Option<Timer>,
 }
 
 impl ThreadState {
@@ -189,6 +208,15 @@ impl ThreadState {
         }
     }
 
+    fn set_hold(&mut self, on: bool) -> Result<(), RegisterError> {
+        if !on {
+            self.hold = None;
+        } else if self.hold.is_none() {
+            self.hold = Some(Timer::new().map_err(|e| RegisterError::Failed(e.code().0 as u32))?);
+        }
+        Ok(())
+    }
+
     fn suspend(&mut self, on: bool) -> Result<(), RegisterError> {
         if on == self.suspended {
             return Ok(());
@@ -217,6 +245,26 @@ impl ThreadState {
     }
 }
 
+/// Whether the shortcut is down in hold mode.
+#[derive(Clone, Debug)]
+pub struct Held(Arc<AtomicBool>);
+
+impl Held {
+    /// Starts a run for a press in hold mode by calling `start`, unless the
+    /// key is already up again. If it is released while `start` runs, `stop`
+    /// is called afterwards, so a quick tap can never leave a run behind.
+    pub fn run<C>(&self, ctx: &mut C, start: impl FnOnce(&mut C), stop: impl FnOnce(&mut C)) {
+        // The hotkey thread clears the flag before it stops the engine. If
+        // the flag is still set after `start`, that stop is yet to come.
+        if self.0.load(Ordering::SeqCst) {
+            start(ctx);
+            if !self.0.load(Ordering::SeqCst) {
+                stop(ctx);
+            }
+        }
+    }
+}
+
 impl HotkeyService {
     /// Starts the hotkey thread. `on_event` runs on that thread; keep it short
     /// (typically a `PostMessage` to the UI).
@@ -224,17 +272,34 @@ impl HotkeyService {
         engine: EngineHandle,
         on_event: impl Fn(HotkeyEvent) + Send + 'static,
     ) -> Result<HotkeyService, String> {
+        HotkeyService::with_key_state(engine, on_event, |key| {
+            // SAFETY: reads the state of one key.
+            unsafe { GetAsyncKeyState(i32::from(key)) < 0 }
+        })
+    }
+
+    /// Like [`HotkeyService::start`], but asks `key_down` whether a key is
+    /// held (used by tests).
+    pub fn with_key_state(
+        engine: EngineHandle,
+        on_event: impl Fn(HotkeyEvent) + Send + 'static,
+        key_down: impl Fn(u16) -> bool + Send + 'static,
+    ) -> Result<HotkeyService, String> {
         let (cmd_tx, cmd_rx) = mpsc::channel::<(u64, Cmd)>();
         let (reply_tx, reply_rx) = mpsc::channel();
         let (ready_tx, ready_rx) = mpsc::channel();
+        let held = Arc::new(AtomicBool::new(false));
         let join = std::thread::Builder::new()
             .name("myclicker-hotkeys".into())
             .stack_size(128 * 1024)
-            .spawn(move || hotkey_thread(engine, on_event, cmd_rx, reply_tx, ready_tx))
+            .spawn({
+                let held = held.clone();
+                move || hotkey_thread(engine, on_event, key_down, &held, cmd_rx, reply_tx, ready_tx)
+            })
             .map_err(|e| e.to_string())?;
         let thread_id =
             ready_rx.recv_timeout(Duration::from_secs(5)).map_err(|_| "hotkey thread did not start".to_string())?;
-        Ok(HotkeyService { thread_id, commands: cmd_tx, replies: Mutex::new((reply_rx, 0)), join: Some(join) })
+        Ok(HotkeyService { thread_id, commands: cmd_tx, replies: Mutex::new((reply_rx, 0)), held, join: Some(join) })
     }
 
     fn request(&self, cmd: Cmd) -> Result<(), RegisterError> {
@@ -268,6 +333,17 @@ impl HotkeyService {
     pub fn suspend(&self, suspended: bool) -> Result<(), RegisterError> {
         self.request(Cmd::Suspend(suspended))
     }
+
+    /// Turns hold mode on or off: a run started with the start/stop shortcut
+    /// lasts only while the key is down.
+    pub fn set_hold(&self, on: bool) -> Result<(), RegisterError> {
+        self.request(Cmd::Hold(on))
+    }
+
+    /// The state of the key in hold mode, for starting runs safely.
+    pub fn held(&self) -> Held {
+        Held(self.held.clone())
+    }
 }
 
 impl Drop for HotkeyService {
@@ -280,9 +356,26 @@ impl Drop for HotkeyService {
     }
 }
 
+/// Next message for this thread, or `None` when it should end. While a key is
+/// held this returns `Some(false)` after each check without a message.
+fn next_message(msg: &mut MSG, holding: Option<&Timer>) -> Option<bool> {
+    let Some(timer) = holding else {
+        // SAFETY: standard message loop on this thread's queue.
+        return (unsafe { GetMessageW(msg, None, 0, 0) }.0 > 0).then_some(true);
+    };
+    // SAFETY: as above, without waiting.
+    if unsafe { PeekMessageW(msg, None, 0, 0, PM_REMOVE) }.as_bool() {
+        return (msg.message != WM_QUIT).then_some(true);
+    }
+    timer.wait_or_message(HOLD_CHECK_NS);
+    Some(false)
+}
+
 fn hotkey_thread(
     engine: EngineHandle,
     on_event: impl Fn(HotkeyEvent),
+    key_down: impl Fn(u16) -> bool,
+    held: &AtomicBool,
     commands: Receiver<(u64, Cmd)>,
     replies: Sender<Reply>,
     ready: Sender<u32>,
@@ -293,12 +386,23 @@ fn hotkey_thread(
         let _ = PeekMessageW(&mut msg, None, 0, 0, PM_NOREMOVE);
         let _ = ready.send(GetCurrentThreadId());
     }
-    let mut state = ThreadState { wanted: [None; 2], active: [None; 2], suspended: false };
+    let mut state = ThreadState { wanted: [None; 2], active: [None; 2], suspended: false, hold: None };
+    // The key being held in hold mode.
+    let mut holding: Option<u16> = None;
+    // Order matters: see `Held::run`.
+    let release = |holding: &mut Option<u16>, reason: StopReason| {
+        if holding.take().is_some() {
+            held.store(false, Ordering::SeqCst);
+            engine.stop(reason);
+        }
+    };
     loop {
-        // SAFETY: standard message loop on this thread's queue.
-        let got = unsafe { GetMessageW(&mut msg, None, 0, 0) };
-        if got.0 <= 0 {
-            break; // WM_QUIT or error
+        if holding.is_some_and(|key| !key_down(key)) {
+            release(&mut holding, StopReason::Hotkey);
+        }
+        let Some(got) = next_message(&mut msg, state.hold.as_ref().filter(|_| holding.is_some())) else { break };
+        if !got {
+            continue;
         }
         match msg.message {
             WM_HOTKEY => match Slot::from_id(msg.wParam.0) {
@@ -306,10 +410,16 @@ fn hotkey_thread(
                     let was_active = engine.is_active();
                     if was_active {
                         engine.stop(StopReason::Hotkey);
+                    } else if state.hold.is_some()
+                        && let Some(h) = state.active[Slot::StartStop as usize - 1].filter(Hotkey::can_hold)
+                    {
+                        holding = Some(h.key);
+                        held.store(true, Ordering::SeqCst);
                     }
                     on_event(HotkeyEvent::StartStop { stopped: was_active });
                 }
                 Some(Slot::Emergency) => {
+                    release(&mut holding, StopReason::Emergency);
                     engine.stop(StopReason::Emergency);
                     on_event(HotkeyEvent::Emergency);
                 }
@@ -317,9 +427,15 @@ fn hotkey_thread(
             },
             WM_COMMAND_READY => {
                 while let Ok((seq, cmd)) = commands.try_recv() {
+                    // Whatever changes the shortcut or the mode ends a hold.
+                    // Setting the emergency key does not: every start does it.
+                    if !matches!(cmd, Cmd::Set(Slot::Emergency, _)) {
+                        release(&mut holding, StopReason::Hotkey);
+                    }
                     let r = match cmd {
                         Cmd::Set(slot, hk) => state.apply(slot, hk),
                         Cmd::Suspend(on) => state.suspend(on),
+                        Cmd::Hold(on) => state.set_hold(on),
                     };
                     let _ = replies.send((seq, r));
                 }
@@ -327,9 +443,202 @@ fn hotkey_thread(
             _ => {}
         }
     }
+    release(&mut holding, StopReason::Hotkey);
     for slot in Slot::ALL {
         if state.active[slot as usize - 1].is_some() {
             unregister(slot);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::Engine;
+    use crate::recording::Recording;
+    use myclicker_core::hotkey::vk;
+    use myclicker_core::model::{ClickKind, ClickPlan, MouseButton, StopCondition, Target};
+
+    /// A service with a pretend key. `press` delivers what Windows sends for
+    /// a registered shortcut, so no real keystroke is involved.
+    struct Rig {
+        svc: HotkeyService,
+        engine: Engine,
+        events: Receiver<HotkeyEvent>,
+        rec: Recording,
+        down: Arc<AtomicBool>,
+    }
+
+    impl Rig {
+        fn new() -> Rig {
+            let rec = Recording::new();
+            let r2 = rec.clone();
+            let engine = Engine::with_sink(|_| {}, move || r2.sink()).unwrap();
+            let (tx, events) = mpsc::channel();
+            let down = Arc::new(AtomicBool::new(false));
+            let d2 = down.clone();
+            let svc = HotkeyService::with_key_state(
+                engine.handle(),
+                move |e| {
+                    let _ = tx.send(e);
+                },
+                move |key| key == vk::F24 && d2.load(Ordering::SeqCst),
+            )
+            .unwrap();
+            svc.set(Slot::StartStop, Some(Hotkey::new(Mods::NONE, vk::F24))).unwrap();
+            svc.set_hold(true).unwrap();
+            Rig { svc, engine, events, rec, down }
+        }
+
+        fn fire(&self, slot: Slot) -> HotkeyEvent {
+            // SAFETY: posts to the service's own thread.
+            unsafe { PostThreadMessageW(self.svc.thread_id, WM_HOTKEY, WPARAM(slot as usize), LPARAM(0)) }.unwrap();
+            self.events.recv_timeout(Duration::from_secs(2)).unwrap()
+        }
+
+        /// What the app does with the event of a press.
+        fn start_if_held(&self) {
+            self.svc.held().run(
+                &mut (),
+                |()| {
+                    let _ = self.engine.start(plan(0));
+                },
+                |()| self.engine.stop(StopReason::Hotkey),
+            );
+        }
+
+        fn press(&self) {
+            self.down.store(true, Ordering::SeqCst);
+            assert_eq!(self.fire(Slot::StartStop), HotkeyEvent::StartStop { stopped: false });
+        }
+
+        fn release(&self) {
+            self.down.store(false, Ordering::SeqCst);
+        }
+
+        fn assert_stays_stopped(&self) {
+            assert!(self.engine.wait_idle(Duration::from_secs(2)), "still running");
+            let n = self.rec.ops().len();
+            std::thread::sleep(Duration::from_millis(30));
+            assert_eq!(self.rec.ops().len(), n, "clicks after the release");
+            assert!(!self.engine.is_active() && !self.rec.button_held());
+        }
+    }
+
+    fn plan(start_delay_ns: u64) -> ClickPlan {
+        ClickPlan {
+            period_ns: 2_000_000,
+            button: MouseButton::Left,
+            kind: ClickKind::Single,
+            hold_ns: 0,
+            stop: StopCondition::Never,
+            target: Target::Cursor,
+            start_delay_ns,
+            precise_timing: false,
+        }
+    }
+
+    /// Shortcuts are system-wide: one test at a time.
+    static SERIAL: Mutex<()> = Mutex::new(());
+
+    #[test]
+    fn clicks_only_while_the_key_is_held() {
+        let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let r = Rig::new();
+        let mut late = Vec::new();
+        for _ in 0..40 {
+            r.press();
+            r.start_if_held();
+            std::thread::sleep(Duration::from_millis(15));
+            assert!(r.engine.is_active());
+            let t = Instant::now();
+            r.release();
+            assert!(r.engine.wait_idle(Duration::from_secs(2)));
+            late.push(t.elapsed().as_nanos() as u64);
+            assert_eq!(r.engine.last_report().unwrap().stop_reason, Some(StopReason::Hotkey));
+        }
+        r.assert_stays_stopped();
+        let s = myclicker_core::stats::summarize(&late);
+        println!("release -> stopped: p50 {:.3} ms, p99 {:.3} ms", s.p50_ns as f64 / 1e6, s.p99_ns as f64 / 1e6);
+        assert!(s.p50_ns < 20_000_000, "typically {} ns", s.p50_ns);
+        r.svc.set(Slot::StartStop, None).unwrap();
+
+        // Taps of every length around the start: whatever the order, nothing
+        // may keep running.
+        let r = Rig::new();
+        for i in 0..200u64 {
+            r.press();
+            let (down, wait) = (r.down.clone(), Duration::from_micros(i * 15));
+            let t = std::thread::spawn(move || {
+                std::thread::sleep(wait);
+                down.store(false, Ordering::SeqCst);
+            });
+            if i % 3 == 0 {
+                std::thread::sleep(Duration::from_micros(i * 10));
+            }
+            r.start_if_held();
+            t.join().unwrap();
+            assert!(r.engine.wait_idle(Duration::from_secs(2)), "tap {i} left a run behind");
+        }
+        r.assert_stays_stopped();
+
+        // The app reacts only after the key is already up: nothing starts.
+        let before = r.rec.ops().len();
+        r.press();
+        r.release();
+        std::thread::sleep(Duration::from_millis(40));
+        r.start_if_held();
+        assert_eq!(r.rec.ops().len(), before);
+
+        // Released during the countdown: cancelled.
+        r.press();
+        r.engine.start(plan(5_000_000_000)).unwrap();
+        r.release();
+        assert!(r.engine.wait_idle(Duration::from_secs(2)));
+        assert_eq!(r.rec.ops().len(), before);
+
+        // The emergency stop wins while the key stays down, and the key has
+        // to be pressed again before anything starts.
+        r.press();
+        r.start_if_held();
+        assert_eq!(r.fire(Slot::Emergency), HotkeyEvent::Emergency);
+        assert!(r.engine.wait_idle(Duration::from_secs(2)));
+        assert_eq!(r.engine.last_report().unwrap().stop_reason, Some(StopReason::Emergency));
+        r.start_if_held();
+        r.assert_stays_stopped();
+
+        // Registering the emergency key, as every start does, keeps the hold;
+        // changing the shortcut or the mode ends it.
+        r.release();
+        r.press();
+        r.start_if_held();
+        r.svc.set(Slot::Emergency, None).unwrap();
+        std::thread::sleep(Duration::from_millis(5));
+        assert!(r.engine.is_active());
+        r.svc.set_hold(false).unwrap();
+        r.assert_stays_stopped();
+
+        // With hold mode off the same press toggles: releasing does nothing.
+        r.press();
+        r.engine.start(plan(0)).unwrap();
+        r.release();
+        std::thread::sleep(Duration::from_millis(20));
+        assert!(r.engine.is_active());
+        assert_eq!(r.fire(Slot::StartStop), HotkeyEvent::StartStop { stopped: true });
+        r.assert_stays_stopped();
+        r.svc.set(Slot::StartStop, None).unwrap();
+    }
+
+    #[test]
+    fn a_shortcut_with_modifiers_is_never_held() {
+        let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let r = Rig::new();
+        let mods = Mods::CTRL.with(Mods::ALT).with(Mods::SHIFT);
+        r.svc.set(Slot::StartStop, Some(Hotkey::new(mods, vk::F24))).unwrap();
+        r.press();
+        let mut started = false;
+        r.svc.held().run(&mut started, |s| *s = true, |_| {});
+        assert!(!started);
+        r.svc.set(Slot::StartStop, None).unwrap();
     }
 }

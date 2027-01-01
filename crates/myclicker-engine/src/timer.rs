@@ -15,6 +15,7 @@ use windows::Win32::System::Threading::{
     CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, CreateEventW, CreateWaitableTimerExW, INFINITE, ResetEvent, SetEvent,
     SetWaitableTimer, TIMER_ALL_ACCESS, WaitForMultipleObjects, WaitForSingleObject,
 };
+use windows::Win32::UI::WindowsAndMessaging::{MWMO_INPUTAVAILABLE, MsgWaitForMultipleObjectsEx, QS_ALLINPUT};
 use windows::core::PCWSTR;
 
 /// An owned Win32 event handle (manual reset).
@@ -94,6 +95,20 @@ impl Timer {
     /// Whether the high-resolution timer is in use.
     pub fn is_high_resolution(&self) -> bool {
         self.high_resolution
+    }
+
+    /// Waits `ns` nanoseconds or until this thread has a message to read.
+    pub(crate) fn wait_or_message(&self, ns: u64) {
+        let due: i64 = -(i64::try_from(ns.div_ceil(100)).unwrap_or(i64::MAX));
+        // SAFETY: valid handle; `due` outlives the call.
+        unsafe {
+            // If the timer cannot be set, the timeout still ends the wait.
+            let ms = match SetWaitableTimer(self.handle, &due, 0, None, None, false) {
+                Ok(()) => INFINITE,
+                Err(_) => 1,
+            };
+            MsgWaitForMultipleObjectsEx(Some(&[self.handle]), ms, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+        }
     }
 
     /// Waits `ns` nanoseconds or until `stop` is signaled.

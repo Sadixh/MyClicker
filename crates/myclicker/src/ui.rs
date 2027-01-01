@@ -13,7 +13,7 @@ use crate::theme::{Color, Theme};
 use accesskit::{Action, Invalid, Live, Node, NodeId, Role, Toggled};
 use myclicker_core::hotkey::vk;
 use std::collections::HashMap;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 pub type Id = u64;
 
@@ -113,9 +113,23 @@ struct Anim {
     dur_ms: f32,
 }
 
+/// How long the pointer (or keyboard focus) rests on an icon button before
+/// its name appears.
+const TIP_DELAY: Duration = Duration::from_millis(500);
+
+/// The icon button a tooltip belongs to.
+#[derive(Clone, Copy, Debug)]
+struct Tip {
+    id: Id,
+    since: Instant,
+    /// Clicked or a key was pressed: hidden until the pointer leaves.
+    dismissed: bool,
+}
+
 /// State kept between frames.
 #[derive(Debug)]
 pub struct Memory {
+    tip: Option<Tip>,
     pub focus: Option<Id>,
     /// Show focus rings (keyboard navigation in progress).
     pub focus_visible: bool,
@@ -134,6 +148,7 @@ pub struct Memory {
 impl Default for Memory {
     fn default() -> Self {
         Memory {
+            tip: None,
             focus: None,
             focus_visible: false,
             active: None,
@@ -171,6 +186,8 @@ pub struct Output {
     pub animating: bool,
     pub cursor: Cursor,
     pub hot: Option<Id>,
+    /// Draw again after this long: a tooltip is due.
+    pub tip_due: Option<Duration>,
     /// A click that no widget took (closes popovers, clears focus).
     pub background_click: bool,
     pub clipboard_set: Option<String>,
@@ -398,6 +415,9 @@ pub struct Ui<'a> {
     caret_activity: bool,
     editing: bool,
     focus_at_start: Option<Id>,
+    window: Rect,
+    /// Icon button under the pointer or with visible focus, and its name.
+    tip: Option<(Id, Rect, String)>,
 }
 
 impl<'a> Ui<'a> {
@@ -442,6 +462,8 @@ impl<'a> Ui<'a> {
             caret_activity: false,
             editing: false,
             focus_at_start,
+            window,
+            tip: None,
         }
     }
 
@@ -838,6 +860,10 @@ impl<'a> Ui<'a> {
         let fg = if enabled { t.text } else { t.text_disabled };
         self.draw.icon(rect.center(), icon, 16.0, fg);
         self.maybe_focus_ring(id, rect, RADIUS);
+        // The pointer wins if it rests on another button than the focus.
+        if r.hovered || (self.tip.is_none() && r.focused && self.mem.focus_visible) {
+            self.tip = Some((id, rect, label.to_string()));
+        }
         let mut n = Node::new(Role::Button);
         n.set_label(label);
         if enabled {
@@ -1340,7 +1366,40 @@ impl<'a> Ui<'a> {
 
     // ---- frame end -----------------------------------------------------------------
 
+    /// Draws the name of an icon button once the pointer has rested on it.
+    /// Returns when to look again if it is not time yet. Screen readers get
+    /// the same text as the button's name.
+    fn tooltip(&mut self) -> Option<Duration> {
+        let Some((id, rect, text)) = self.tip.take() else {
+            self.mem.tip = None;
+            return None;
+        };
+        let fresh = Tip { id, since: self.now, dismissed: false };
+        let mut tip = self.mem.tip.filter(|t| t.id == id).unwrap_or(fresh);
+        tip.dismissed |= matches!(self.event, Event::MouseDown(_) | Event::Key { .. } | Event::Wheel { .. });
+        self.mem.tip = Some(tip);
+        if tip.dismissed {
+            return None;
+        }
+        let left = TIP_DELAY.saturating_sub(self.now.saturating_duration_since(tip.since));
+        if !left.is_zero() {
+            return Some(left);
+        }
+        let t = self.theme;
+        let (w, h) = (self.host.text_width(&text, CAPTION).ceil() + 18.0, 26.0);
+        let x = (rect.center().x - w / 2.0).clamp(4.0, (self.window.right() - w - 4.0).max(4.0));
+        let below = rect.bottom() + 6.0;
+        let y = if below + h <= self.window.bottom() - 4.0 { below } else { rect.y - 6.0 - h };
+        let r = Rect::new(x, y, w, h);
+        self.draw.shadow(r.offset(0.0, 2.0), 6.0, t.shadow);
+        self.draw.fill(r, 6.0, t.raised);
+        self.draw.stroke(r.inset(0.5), 5.5, if t.high_contrast_mode() { t.text } else { t.border_strong }, 1.0);
+        self.draw.text(r, text, CAPTION, t.text, Align::Center);
+        None
+    }
+
     pub fn finish(mut self) -> Output {
+        let tip_due = self.tooltip();
         let mut background_click = false;
         match self.event {
             Event::MouseDown(_) if !self.consumed => {
@@ -1386,6 +1445,7 @@ impl<'a> Ui<'a> {
         }
         let a11y_focus = NodeId(self.a11y_focus.unwrap_or(ROOT_ID));
         Output {
+            tip_due,
             draw: self.draw,
             nodes: self.a11y.finish(),
             a11y_focus,
@@ -1437,6 +1497,41 @@ mod tests {
     use super::*;
 
     const WIN: Rect = Rect::new(0.0, 0.0, 400.0, 600.0);
+
+    #[test]
+    fn tooltips_name_icon_buttons_after_a_pause() {
+        let mut mem = Memory::default();
+        // Bottom right corner: the tooltip has to go above and stay inside.
+        let r = Rect::new(364.0, 564.0, 32.0, 32.0);
+        let show = |mem: &mut Memory, ev: Event| {
+            let out = frame(mem, ev, |ui| {
+                ui.icon_button(id("x"), r, Icon::Close, "Remove shortcut", true);
+            });
+            (out.draw.texts().contains(&"Remove shortcut"), out.tip_due)
+        };
+        let rested = |mem: &mut Memory| mem.tip.as_mut().unwrap().since -= TIP_DELAY;
+        assert_eq!(show(&mut mem, Event::None), (false, None));
+        mem.mouse = Some(r.center());
+        let (shown, due) = show(&mut mem, Event::MouseMove);
+        assert!(!shown && due.is_some_and(|d| d <= TIP_DELAY && !d.is_zero()));
+        rested(&mut mem);
+        assert_eq!(show(&mut mem, Event::None), (true, None));
+        // A click hides it until the pointer comes back.
+        assert_eq!(show(&mut mem, Event::MouseDown(r.center())), (false, None));
+        show(&mut mem, Event::MouseUp(r.center()));
+        assert_eq!(show(&mut mem, Event::None), (false, None));
+        mem.mouse = None;
+        mem.set_focus(None, false);
+        show(&mut mem, Event::None);
+        assert!(mem.tip.is_none());
+        // Keyboard focus shows it too; focus from a mouse click does not.
+        mem.set_focus(Some(id("x")), true);
+        assert!(show(&mut mem, Event::None).1.is_some());
+        rested(&mut mem);
+        assert_eq!(show(&mut mem, Event::None), (true, None));
+        mem.set_focus(Some(id("x")), false);
+        assert_eq!(show(&mut mem, Event::None), (false, None));
+    }
 
     fn frame(mem: &mut Memory, ev: Event, f: impl FnOnce(&mut Ui<'_>)) -> Output {
         let theme = Theme::light();

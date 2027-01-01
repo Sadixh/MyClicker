@@ -10,7 +10,7 @@ members = [
 default-members = ["crates/myclicker"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 # The version CI and the release build use (rust-toolchain.toml). Older
 # compilers are not tested.
