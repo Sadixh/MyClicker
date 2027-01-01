@@ -4,7 +4,7 @@ For whoever runs the test. Plan about 45 minutes with each tester, then a week i
 
 ## Before the session
 
-1. Take the files from the *CI* workflow (Actions, *CI*, latest run on `quality-0.2`, artifact `myclicker-windows-x64`). Don't use files whose name contains `-dev`: they lack two protections. Give every tester the same files.
+1. Take the files from the *CI* workflow (Actions, *CI*, latest run on `quality-0.2`, artifact `myclicker-windows-x64`). Don't use files whose name contains `-dev`: they lack two protections. Give every tester the same files, and keep a copy: GitHub deletes them after 14 days.
 2. Check them against `SHA256SUMS.txt`:
 
    ```powershell

@@ -4,7 +4,7 @@ MyClicker is tested at three levels: automated tests that run anywhere (`cargo t
 
 ## Automated tests
 
-`cargo test --workspace` runs 137 tests in a few seconds, plus 3 ignored ones that inject keystrokes (below). None of them move the mouse. CI runs them on Windows with the MSVC release target, and the 62 platform-independent core tests on Linux.
+`cargo test --workspace` runs 137 tests in a few seconds, plus 3 ignored ones that inject keystrokes (below). None of them move the mouse. CI runs them on Windows with the MSVC release target, and the 65 platform-independent core tests on Linux.
 
 | Crate | Tests | What they cover |
 |---|---|---|
@@ -120,6 +120,8 @@ Not re-tested on the release installer: the interactive wizard pages, and the un
 ## Reproducibility
 
 Five builds of 0.1.0 on different GitHub-hosted runners (three CI runs, the ClickLab run and the release run) produced the identical executable, SHA-256 `7f3962aa62e0bd3c8edad49f806d5a2cf854f8fae452e8f432d1c98e219b8843`. The portable zip from the release run is also byte-identical to the one from an earlier CI run. The installer embeds its build time, so it differs between builds.
+
+For 0.2.0, the CI run and the ClickLab run of 1 January 2027 also produced identical executables, SHA-256 `dc0618217a73fa0527993f31762faa7f674dc2a9303b462d6f3a8ea283aa36a4`.
 
 ## What isn't tested yet
 

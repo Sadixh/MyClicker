@@ -143,3 +143,32 @@ Both versions built from source on the development machine with the GNU toolchai
 Hold to click, new in 0.2.0, measured with real key presses (30 holds): from releasing the key to the engine stopped, median 1.15 ms, P99 2.18 ms. Emergency key to engine stopped (30 trials): median 1.48 ms, P99 1.96 ms.
 
 A 10-minute soak of the 0.2.0 engine at 100 clicks per second, into a recording sink instead of real input, delivered 60,006 of 60,006 clicks. Lateness was 0.41 ms at the median and 1.10 ms at P99, drift 0.55 ms over the whole run, and private memory stayed between 1.20 and 1.30 MB.
+
+### The release build of 0.2.0
+
+The MSVC build from CI (1,639,936 bytes; 0.1.0 had 1,622,016), against the published 0.1.0 file (SHA-256 as at the top of this page). On the development machine, both started from a hard disk. Startup is from 60 alternating launches of each; memory and CPU from two alternating rounds of four launches:
+
+| | 0.1.0 | 0.2.0 |
+|---|---|---|
+| Startup to first frame, median | 84.2 ms | 83.6 ms |
+| Startup to first frame, p95 and max | 103.7 and 123.7 ms | 111.6 and 126.5 ms |
+| Launches slower than 100 ms | 6 of 60 | 6 of 60 |
+| Idle, window open: private memory, medians | 14.6 and 14.3 MB | 14.3 and 14.5 MB |
+| Idle, notification area: private memory | 3.1 and 3.1 MB | 3.0 and 3.1 MB |
+| Idle CPU | 0.000% | 0.000% |
+
+During the memory rounds, the first launch of one 0.2.0 round took 619 ms, and the first of one 0.1.0 round 127 ms. Both followed a pause, so a file that had left the disk cache is the likely cause. It wasn't isolated.
+
+With real input on GitHub's machine (this time a shared VM with 4 virtual CPUs, AMD EPYC 9V74, so not comparable with the 0.1.0 figures above), all ClickLab scenarios passed:
+
+| Measurement | Result |
+|---|---|
+| Startup to first frame, 30 launches | median 54.5 ms, p95 64.3 ms, max 227.9 ms |
+| Clicking at 100 per second through the app, 10 s | private memory 14.7 MB, 2.7% of one core |
+| Gaps between presses, 100 per second, n = 999 | deviation from 10 ms: median 0.24, p95 0.46, max 14.5 ms |
+| Emergency key while clicking (1 trial) | no press arrived after the key; no button held |
+| `stop()` to engine idle, 30 trials | median 0.19 ms, max 0.34 ms |
+| 1,000 per second, precise, 2,000 clicks | all delivered; gap deviation median 0.01, p95 0.05, max 0.50 ms |
+| Holding and releasing the start/stop key, 30 times | stopped after every release, no click afterwards |
+| Lock, user switch, suspend, display change, shutdown (messages only) | stopped each time |
+| 10 minutes at 100 per second, recording sink | 60,005 of 60,005 clicks, drift 0.33 ms, no memory growth |

@@ -1,14 +1,16 @@
 # Review of MyClicker 0.2.0
 
-1 January 2027. Written after the work on 0.2.0 by the same AI assistant (Claude) that did the work, so it isn't an independent review. Everything was checked on one Windows 11 laptop (i5-9300H, 16 GB RAM, one 1080p display at 100%) with a local GNU build. The published files are built with MSVC by GitHub Actions; that build of 0.2.0 doesn't exist yet.
+1 January 2027. Written after the work on 0.2.0 by the same AI assistant (Claude) that did the work, so it isn't an independent review. Everything was checked on one Windows 11 laptop (i5-9300H, 16 GB RAM, one 1080p display at 100%) with a local GNU build. The MSVC build from GitHub Actions, the one to publish, was then started and measured on the same laptop, and tested with real clicks and key presses on GitHub's machine.
 
 ## Verdict: conditional go for a public beta
 
+It is ready for supervised sessions now ([BETA_TEST.md](BETA_TEST.md)). CI passes, including an installer test that upgrades from a running 0.1.0, and so does every ClickLab scenario with real input.
+
 Conditions before publishing:
 
-1. The CI, ClickLab and release workflows pass for 0.2.0. They need the changes pushed.
-2. The release files come from that workflow. The local `-dev` files lack two protections of the release build and must not be published.
-3. Someone tries *Hold to click* by hand, including with an administrator window in front.
+1. Someone tries *Hold to click* by hand, including with an administrator window in front. Do this before the first session with a tester.
+2. At least three people complete a supervised session, one of them on Windows 10 and one with scaling above 100%, without anything from the plan's "stop the session" list.
+3. The release workflow passes and the files come from it. It runs only for a version tag, so it hasn't run for 0.2.0. The local `-dev` files lack two protections of the release build and must not be published.
 
 Not ready for a stable label. Several displays, scaling above 100%, Windows 10, a real sleep or lock while clicking and a real screen-reader session are all untested, the files are unsigned, and nobody outside the project is known to have used it for a week.
 
@@ -23,25 +25,25 @@ P0 is critical, P1 important, P2 useful, P3 cosmetic. The 0.1.0 code was already
 | P2 | No way to restore default settings without losing profiles or deleting a file | *Reset settings* added, with confirmation |
 | P2 | No help inside the app, and no user guide | Short Help section and [USER_GUIDE.md](USER_GUIDE.md) added |
 | P2 | The CPU measurement was too coarse to compare two versions | `clicklab active` counts CPU cycles |
-| P3 | Startup is above 100 ms in the slowest launches | Open. Median 85 to 88 ms from a hard disk |
-| P3 | Idle memory is close to its 15 MB target | Open. 13.4 to 14.5 MB in eight launches |
+| P3 | Startup is above 100 ms in about one launch in ten | Open, unchanged from 0.1.0. Median 84 ms from a hard disk |
+| P3 | Idle memory is close to its 15 MB target | Open. 13.1 to 14.7 MB in 24 launches |
 
 Left out on purpose: randomised intervals (their main use is hiding automation) and recorded click sequences.
 
 ## Before and after
 
-The measurements are in [BENCHMARKS.md](BENCHMARKS.md#020-against-010-1-january-2027). In short: startup, idle memory and CPU work while clicking are unchanged, and the executable grew by 14 KB.
+The measurements are in [BENCHMARKS.md](BENCHMARKS.md#020-against-010-1-january-2027). In short: startup, idle memory and CPU work while clicking are unchanged, and the published executable grew by 18 KB.
 
 | Target | 0.2.0 | |
 |---|---|---|
-| Idle memory under 15 MB | 13.4 to 14.5 MB private | Met, narrowly |
+| Idle memory under 15 MB | 13.1 to 14.7 MB private | Met, narrowly |
 | Active memory under 20 MB | 14.6 to 15.6 MB private | Met |
-| Startup under 100 ms | median 85 to 88 ms, slowest of 8 launches 101 ms | Met at the median only |
+| Startup under 100 ms | median 84 ms, P95 112 ms in 60 launches from a hard disk, the same as 0.1.0. One launch after a pause took 619 ms | Met at the median only |
 | Stop P99 under 3 ms | emergency key 1.96 ms, key release 2.18 ms (30 trials each) | Met |
-| Executable under 10 MB | 1.4 MB (GNU build) | Met |
+| Executable under 10 MB | 1.64 MB (published build) | Met |
 | No idle CPU | 0.000% | Met |
 | No clicks after stopping | none in any run | Met |
-| Long sessions | 10 minutes at 100 per second with a recording sink: 60,006 of 60,006 clicks, 0.5 ms drift, no memory growth | Met |
+| Long sessions | 10 minutes at 100 per second with a recording sink: 60,006 of 60,006 clicks, 0.5 ms drift, no memory growth. The same on GitHub's machine: 60,005 of 60,005, 0.3 ms | Met |
 
 Tests: 137 pass, plus 3 that press real keys, run separately (129 and 2 in 0.1.0). None were removed or weakened.
 
@@ -72,7 +74,7 @@ These are walkthroughs by the reviewer, using scripts that read the window as a 
 | Security and privacy | 87 | Unsigned. No network code, no hooks, no administrator rights |
 | Code quality | 85 | Hand-written interface code that one person has to maintain |
 | Testing quality | 87 | Strong on the engine, but one display and one Windows version |
-| Release readiness | 65 | The release build of 0.2.0 hasn't been made; unsigned |
+| Release readiness | 72 | Unsigned; the installer has only run on GitHub's machines; no outside testers yet |
 | Competitive potential | 55 | A crowded field of free tools that most people find good enough |
 
 ## Straight answers
