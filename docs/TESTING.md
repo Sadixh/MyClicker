@@ -4,26 +4,26 @@ MyClicker is tested at three levels: automated tests that run anywhere (`cargo t
 
 ## Automated tests
 
-`cargo test --workspace` runs 129 tests in a few seconds, plus 2 ignored ones that inject keystrokes (below). None of them move the mouse. CI runs them on Windows with the MSVC release target, and the 62 platform-independent core tests on Linux.
+`cargo test --workspace` runs 137 tests in a few seconds, plus 3 ignored ones that inject keystrokes (below). None of them move the mouse. CI runs them on Windows with the MSVC release target, and the 62 platform-independent core tests on Linux.
 
 | Crate | Tests | What they cover |
 |---|---|---|
-| `myclicker-core` | 63 | Decimal parsing and unit conversion; settings validation and the limits; the scheduler under a virtual clock (deadlines, drift, skipped stalls, stop at every phase, button release on every exit including a failed release, modifier wait, failure handling); shortcut rules; profile operations; the settings file (repairs, size limit, atomic writes, invalid and newer files, files that can't be read, locked or set aside are never overwritten, strict import); statistics. |
-| `myclicker-engine` | 4 unit, 13 engine, 4 shortcut | The real engine thread and timer with a recording sink: exact counts on schedule, duration runs, countdown cancel, stop latency, no clicks after `stop()` returns, emergency stop from another thread, button released when stopped mid-press, no overlapping runs, start/stop stress, precise mode. Shortcuts: register, conflict and unregister; failed changes keep the old shortcut; suspend and resume; 200 register cycles without leaks. |
-| `myclicker` | 37 | Notification-area menu (Stop never starts a run, Start never stops one); window state rules (validation, warnings, hints, conservative defaults); the UI toolkit (Tab order, Enter and arrow keys, click semantics, disabled and modal states, scrolling, accessibility actions, animations settling and switching off with reduced motion); the main and settings screens (every control named, starting by keyboard alone, settings locked while clicking); text editing; text contrast of at least 4.5:1 in the light and dark themes; path shortening in diagnostics. |
+| `myclicker-core` | 66 | Decimal parsing and unit conversion; settings validation and the limits; the scheduler under a virtual clock (deadlines, drift, skipped stalls, stop at every phase, button release on every exit including a failed release, modifier wait, failure handling); shortcut rules; profile operations; the settings file (repairs, size limit, atomic writes, invalid and newer files, files that can't be read, locked or set aside are never overwritten, strict import); statistics. |
+| `myclicker-engine` | 6 unit, 13 engine, 4 shortcut | The real engine thread and timer with a recording sink: exact counts on schedule, duration runs, countdown cancel, stop latency, no clicks after `stop()` returns, emergency stop from another thread, button released when stopped mid-press, no overlapping runs, start/stop stress, precise mode. Shortcuts: register, conflict and unregister; failed changes keep the old shortcut; suspend and resume; 200 register cycles without leaks. Hold to click with a pretend key: 40 holds stop in time, and 200 quick taps leave no run behind. |
+| `myclicker` | 40 | Notification-area menu (Stop never starts a run, Start never stops one); window state rules (validation, warnings, hints, conservative defaults); the UI toolkit (Tab order, Enter and arrow keys, click semantics, disabled and modal states, scrolling, accessibility actions, animations settling and switching off with reduced motion); the main and settings screens (every control named, starting by keyboard alone, settings locked while clicking); text editing; text contrast of at least 4.5:1 in the light and dark themes; path shortening in diagnostics. |
 | `xtask` | 8 | ICO and PNG writers, the deterministic zip, the PE checksum and import reader, the release-protection check (an MSVC test binary must pass it; a GNU one must fail it), licence selection for the notices, line-ending normalisation. |
 
 The engine and shortcut tests use real Windows timers, threads and `RegisterHotKey`, so they need Windows. Shortcut tests register `Ctrl+Alt+Shift+F23` and `F24`, which nothing else uses, and run one at a time because shortcuts are system-wide.
 
 ### Tests that inject keystrokes
 
-Two shortcut tests are ignored by default because they press keys through `SendInput`:
+Three shortcut tests are ignored by default because they press keys through `SendInput`:
 
 ```powershell
 cargo test -p myclicker-engine --test hotkeys -- --ignored
 ```
 
-They check that the emergency shortcut stops the engine with no UI thread involved, and that the start/stop shortcut toggles a run. They type `Ctrl+Alt+Shift+F23` and `F24` only, and the engine uses a recording sink, so nothing is clicked. Even so, run them only on a machine set aside for testing: injected keystrokes go to whatever has focus. The [ClickLab workflow](../.github/workflows/clicklab.yml) runs them on a disposable GitHub-hosted runner; for 0.1.0 both passed there.
+They check that the emergency shortcut stops the engine with no UI thread involved, that the start/stop shortcut toggles a run, and that holding it clicks until it's released (30 holds). They type `Ctrl+Alt+Shift+F23` and `F24` only, and the engine uses a recording sink, so nothing is clicked. Even so, run them only on a machine set aside for testing: injected keystrokes go to whatever has focus. The [ClickLab workflow](../.github/workflows/clicklab.yml) runs them on a disposable GitHub-hosted runner; for 0.1.0 both passed there.
 
 ## ClickLab
 
@@ -35,6 +35,7 @@ They check that the emergency shortcut stops the engine with no UI thread involv
 | `clicklab measure <exe>` | Executable size, startup (`--runs` launches, default 10) and idle memory and CPU, window open and hidden. Sends no input and registers no shortcuts. | No |
 | `clicklab engine` | Coordinates and tagging, every button and click type, timing at 100 and 1,000 per second in both modes, stop latency, start/stop stress. | Yes, about 20 s |
 | `clicklab app <exe>` | Everything in `measure`, plus clicking through the real app with its shortcuts and the emergency key. | Yes, about 10 s |
+| `clicklab active <exe>` | Only the clicking section of `app`, `--runs` times (default 1). For comparing two builds by turns. | Yes, about 15 s per run |
 | `clicklab interrupt <exe>` | Lock, disconnect, suspend, display change and shutdown messages while clicking. | Yes, a few seconds |
 | `clicklab soak --long <secs>` | The real engine for a long run with a recording sink; drift, memory and CPU over time. | No |
 | `clicklab all <exe>` | `engine`, `app` and `interrupt` in one report. | Yes |
@@ -64,7 +65,7 @@ The tree should have no unnamed controls, and the status bar's name should chang
 
 ## Manual checklist
 
-Run before each release, on the release build.
+Run before each release, on the release build. For a session with real testers, [BETA_TEST.md](BETA_TEST.md) has the order of work and the most important of these checks.
 
 **Clicking**
 
@@ -73,6 +74,7 @@ Run before each release, on the release build.
 - [ ] A fixed point picked with the mouse, then nudged with the arrow keys.
 - [ ] Start delay: the countdown shows, and Esc cancels it with no click.
 - [ ] Hold Ctrl while pressing F6: clicking waits until Ctrl is released.
+- [ ] *Hold to click* on: clicking lasts as long as F6 is held, in a normal window and with an administrator window in front (there it may stop early, but must never run on after the release).
 
 **Stopping**
 
@@ -110,6 +112,8 @@ Tested on the 0.1.0 release installer (Inno Setup 6.7.4), per user, silently, on
 - Install: no administrator rights used ("Administrative install mode: No"); program, `LICENSE.txt`, `THIRD_PARTY_NOTICES.txt` and uninstaller in `%LOCALAPPDATA%\Programs\MyClicker`; installed executable byte-identical to the standalone one; Start menu shortcut; uninstall entry in HKCU with name, version, publisher and icon; nothing in HKLM.
 - Upgrade while MyClicker was running hidden in the notification area: Restart Manager closed it (exit code 0) and the files were replaced.
 - Silent uninstall: program, shortcut, uninstall entry and a Start with Windows value removed; the settings folder kept.
+
+Since 0.2.0, CI repeats these checks on the installer it has just built, including an upgrade over the published 0.1.0 while it runs ([installer/smoke-test.ps1](../installer/smoke-test.ps1)).
 
 Not re-tested on the release installer: the interactive wizard pages, and the uninstaller's "delete settings?" question (both were exercised on an earlier development build of the same script).
 

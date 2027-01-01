@@ -6,7 +6,7 @@ Everything MyClicker asks of Windows, and every file and registry value it reads
 
 - **Runs as the signed-in user.** The manifest asks for `asInvoker` with `uiAccess="false"`. MyClicker never requests administrator rights, installs no service or driver, and changes no system settings.
 - **No networking code.** The executable imports no networking library (no `ws2_32`, `winhttp`, `wininet` or similar), and packaging refuses one. You can confirm this with any PE viewer, for example `dumpbin /imports MyClicker.exe`. The Import and Export dialogs are the standard Windows file dialogs; while one is open, Windows loads your installed shell extensions (such as cloud-storage providers) into the process, and MyClicker doesn't control what they do.
-- **No keyboard or mouse hooks.** Global shortcuts use `RegisterHotKey`, which delivers only the registered combinations. MyClicker never sees other keystrokes or mouse events.
+- **No keyboard or mouse hooks.** Global shortcuts use `RegisterHotKey`, which delivers only the registered combinations. MyClicker never sees other keystrokes or mouse events. With *Hold to click* on, it also reads the state of the start/stop key itself, and only while that key is down.
 - **No process access.** MyClicker doesn't open, read or write other processes, and doesn't inject code anywhere.
 
 One consequence of running without elevation: Windows blocks input from a normal process into windows of a higher integrity level (User Interface Privilege Isolation). MyClicker can't click into an app running as administrator, Task Manager, UAC prompts or the lock screen. That's intended; asking for `uiAccess` or elevation to get around it would be a security risk.
@@ -27,7 +27,7 @@ From the import table of the 0.1.0 release executable (MSVC x64):
 |---|---|
 | `SendInput` | Mouse moves, presses and releases. Each click is one call. Every event is tagged `dwExtraInfo = 0x4D59434C` ("MYCL"). |
 | `GetCursorPos` | Reading the pointer position for "Cursor position" mode and the point picker. |
-| `GetAsyncKeyState` | Checking that Ctrl, Alt, Shift and Win are up before the first click. |
+| `GetAsyncKeyState` | Checking that Ctrl, Alt, Shift and Win are up before the first click. With *Hold to click*, checking every millisecond whether the start/stop key is still down, from the moment it's pressed until it's released. |
 | `SetCursorPos` | Moving the pointer when you nudge a picked point with the arrow keys. |
 | `CreateWaitableTimerExW`, `SetWaitableTimer`, `WaitForMultipleObjects`, `CreateEventW`, `SetEvent` | Interruptible high-resolution waits between clicks. |
 | `timeBeginPeriod`, `timeEndPeriod` | Fallback if a high-resolution waitable timer can't be created (Windows 10 before version 1803, which the installer doesn't support); held only during a run. |

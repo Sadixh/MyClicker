@@ -123,3 +123,23 @@ Before the audit, the app was measured with a GNU development build on the devel
 - Real sleep, lock and user switch (only the messages).
 - Windows 10, ARM64, and runs longer than 10 minutes.
 - The hardware renderer on the release build.
+
+## 0.2.0 against 0.1.0, 1 January 2027
+
+Both versions built from source on the development machine with the GNU toolchain, so sizes and startup differ from the published MSVC files. Runs alternated between the two builds, with ordinary desktop programs open. The executables were started from a hard disk.
+
+| | 0.1.0 | 0.2.0 |
+|---|---|---|
+| Executable (GNU build) | 1,366,016 bytes | 1,379,840 bytes |
+| Startup to first frame, medians of 2 × 4 launches | 115.3 and 84.8 ms | 85.5 and 87.6 ms |
+| Idle, window open: private memory, medians | 14.6 and 14.5 MB | 13.9 and 13.9 MB |
+| Idle, notification area: private memory | 3.0 MB | 3.0 MB |
+| Idle CPU | 0.000% | 0.000% |
+| Clicking at 100/s: CPU cycles per second, 6 pairs of 10 s | 89.7 to 91.1 million | 89.8 to 91.4 million |
+| Clicking at 100/s: private memory | 14.3 to 15.8 MB | 14.6 to 15.6 MB |
+
+**CPU percentages at 100 clicks per second are unreliable.** Windows counts process time in ticks of 15.6 ms, and these runs gave anything from 1.1% to 11.1% of one core for the same work. `clicklab active` therefore also counts CPU cycles, which agreed within 2% across all twelve runs: about 4% of one core at this processor's 2.4 GHz base clock.
+
+Hold to click, new in 0.2.0, measured with real key presses (30 holds): from releasing the key to the engine stopped, median 1.15 ms, P99 2.18 ms. Emergency key to engine stopped (30 trials): median 1.48 ms, P99 1.96 ms.
+
+A 10-minute soak of the 0.2.0 engine at 100 clicks per second, into a recording sink instead of real input, delivered 60,006 of 60,006 clicks. Lateness was 0.41 ms at the median and 1.10 ms at P99, drift 0.55 ms over the whole run, and private memory stayed between 1.20 and 1.30 MB.

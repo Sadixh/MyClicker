@@ -115,6 +115,7 @@ Global shortcuts use `RegisterHotKey`. MyClicker installs no keyboard hook and n
 - The emergency stop (Esc by default) is registered only while a run is active. Esc stays available to every other app the rest of the time. If it can't be registered, the run doesn't start.
 - `myclicker-core::hotkey` rejects combinations that Windows reserves (the Win key, Alt+Tab, Alt+F4, Ctrl+Esc and others), F12 (reserved for debuggers), plain typing keys, common shortcuts such as Ctrl+C, lock keys, and the same key for both roles. Each rejection has a message that says why.
 - If another app already owns a shortcut, Settings shows which one failed and why, and a notice appears in the main window.
+- **Hold to click** (off by default) clicks while the start/stop key is down. `RegisterHotKey` reports only the press, so the shortcut thread then waits on a high-resolution timer and checks that one key every millisecond until it's up. It polls at no other time. The thread stops the engine itself, as it does for the emergency stop. The emergency stop, a changed shortcut and leaving the mode all end the hold, and a release that arrives before the run has started cancels it. Only F1 to F11 and F13 to F24 without modifiers can be held: a held Ctrl would turn every click into Ctrl+click.
 
 ## Settings
 

@@ -9,7 +9,7 @@
   No ads, accounts or telemetry, and no networking code.
 </p>
 
-> **Pre-release.** 0.1.0 is the first public version. It has been tested on Windows 11 with one display at 100% scaling; see [what hasn't been tested](docs/RELEASE_READINESS.md#not-verified) before relying on it.
+> **Pre-release.** It has been tested on Windows 11 with one display at 100% scaling; see [what hasn't been tested](docs/RELEASE_READINESS.md#not-verified) before relying on it.
 
 <p align="center">
   <img src="docs/screenshots/main-light.png" alt="MyClicker main window in the light theme, ready to click every 100 ms" width="270">
@@ -30,6 +30,7 @@ It's a single 1.6 MB executable with no runtime to install. With the window open
 - Repeat until stopped, a set number of times (up to one billion), or for a set time (up to 100 hours).
 - Click wherever the pointer is, or at a fixed point. Pick the point by clicking anywhere on screen; the arrow keys nudge it by a pixel, or 10 with Shift. Fixed points are stored in physical pixels, so they land in the right place on every monitor whatever its scaling.
 - Optional start delay (up to 10 minutes), press duration (up to 10 seconds) and precise timing for sub-millisecond accuracy.
+- *Hold to click*: clicks for as long as you hold the shortcut and stops when you let go. Off by default.
 - Global shortcuts that work while the window is minimised or hidden: F6 starts and stops, Esc stops at once. Both can be changed. Shortcuts that Windows reserves, that would break typing, or that clash with copy and paste are refused with a reason.
 - Profiles you can create, rename, duplicate, delete, reset, import and export. Changes save automatically.
 - Light, dark and system themes. MyClicker follows Windows high-contrast mode and turns animations off when Windows animation effects are off.
@@ -60,7 +61,7 @@ MyClicker contains no networking code: it uses no networking libraries, and its 
 Download the portable zip or the installer from the Releases page, along with `SHA256SUMS.txt`. Then check the hash in PowerShell:
 
 ```powershell
-Get-FileHash .\MyClicker-0.1.0-windows-x64-portable.zip -Algorithm SHA256
+Get-FileHash .\MyClicker-<version>-windows-x64-portable.zip -Algorithm SHA256
 ```
 
 The result must match the line for that file in `SHA256SUMS.txt`. Builds are reproducible: three separate CI builds of 0.1.0 produced the identical executable. [BUILDING.md](docs/BUILDING.md) explains how to rebuild and compare, and [SECURITY.md](SECURITY.md#verifying-downloads) how to check a build attestation where a release has one.
@@ -112,12 +113,15 @@ cargo xtask dist --target x86_64-pc-windows-msvc
 
 ## Documentation
 
+- [User guide](docs/USER_GUIDE.md): every setting, keyboard shortcuts, troubleshooting and going back to an older version.
 - [Architecture](docs/ARCHITECTURE.md): why Rust and Win32, how the engine, shortcuts and UI fit together.
 - [Building](docs/BUILDING.md): toolchains, packaging, the installer and reproducibility.
 - [Benchmarks](docs/BENCHMARKS.md): every measurement, its method and its caveats.
 - [Testing](docs/TESTING.md): automated suites, the ClickLab harness and the manual checklist.
 - [Windows APIs and permissions](docs/WINDOWS_APIS.md): every API, file and registry value MyClicker touches.
-- [Release readiness](docs/RELEASE_READINESS.md): what's verified, what isn't, and known limitations.
+- [Release readiness](docs/RELEASE_READINESS.md): what's verified in 0.1.0, what isn't, and known limitations.
+- [Review of 0.2.0](docs/REVIEW_0.2.0.md): what changed, what's still untested, scores and verdict.
+- [Supervised beta test](docs/BETA_TEST.md): tasks, a manual checklist and a [feedback form](docs/BETA_FEEDBACK.md).
 
 ## Responsible use
 

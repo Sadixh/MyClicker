@@ -1,0 +1,49 @@
+name: Tester feedback
+description: Tell us how a test version worked for you, even if nothing broke
+labels: ["feedback"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for trying MyClicker. Short answers are fine, and only the first three questions are required. Please leave out personal details. For a security problem, follow SECURITY.md instead.
+  - type: input
+    id: version
+    attributes:
+      label: MyClicker version and Windows version
+      placeholder: MyClicker 0.2.0, Windows 11 24H2, two monitors at 100% and 150%
+    validations:
+      required: true
+  - type: textarea
+    id: task
+    attributes:
+      label: What did you try to do, and did it work?
+    validations:
+      required: true
+  - type: dropdown
+    id: first_minute
+    attributes:
+      label: How long until you knew how to use it?
+      options: ["Straight away", "Under a minute", "A few minutes", "I needed the guide", "I didn't get there"]
+    validations:
+      required: true
+  - type: textarea
+    id: confusing
+    attributes:
+      label: What confused, slowed or worried you?
+  - type: textarea
+    id: extra
+    attributes:
+      label: Did clicking ever start, continue or stop when you didn't expect it?
+  - type: dropdown
+    id: week
+    attributes:
+      label: Are you still using it after a week?
+      options: ["Yes", "No", "I haven't had it for a week yet"]
+  - type: textarea
+    id: why
+    attributes:
+      label: Why, or why not? What do you use instead?
+  - type: input
+    id: access
+    attributes:
+      label: Do you use a screen reader, high contrast, large text or only the keyboard? How did that go?

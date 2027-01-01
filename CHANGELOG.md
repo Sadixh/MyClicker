@@ -2,7 +2,17 @@
 
 All notable changes to MyClicker are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.2.0] - not yet released
+
+### Added
+
+- *Hold to click*: clicks while the start/stop key is held and stops on release. Off by default, and only for a function key on its own.
+- Icon buttons show their name when the pointer or keyboard focus rests on them.
+- *Reset settings* in Settings, with a confirmation. Profiles are kept.
+- A short Help section in Settings, and a [user guide](docs/USER_GUIDE.md).
+- CI installs, upgrades from 0.1.0, starts and uninstalls every package it builds.
+- A plan and forms for [supervised beta tests](docs/BETA_TEST.md).
+- `clicklab active`, which repeats only the clicking measurement so two builds can be compared.
 
 ## [0.1.0] - 2026-12-15
 
