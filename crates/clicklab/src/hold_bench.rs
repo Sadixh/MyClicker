@@ -30,8 +30,8 @@ use windows::Win32::System::Threading::{
     PROCESS_INFORMATION, STARTUPINFOW, TerminateProcess, WaitForSingleObject,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP, MAPVK_VK_TO_VSC, MapVirtualKeyW,
-    SendInput, VIRTUAL_KEY, VK_F6, VK_MENU,
+    GetAsyncKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP, MAPVK_VK_TO_VSC,
+    MapVirtualKeyW, SendInput, VIRTUAL_KEY, VK_F6, VK_F22, VK_MENU,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     FindWindowExW, GA_ROOT, GetAncestor, GetForegroundWindow, GetWindowTextW, GetWindowThreadProcessId, PostMessageW,
@@ -211,6 +211,8 @@ struct Feed {
     proc: Proc,
     file: PathBuf,
     read: std::cell::Cell<usize>,
+    /// Key changes a normal program saw since the last call of `take`.
+    keys: std::cell::RefCell<Vec<(Instant, String)>>,
     hwnd: HWND,
     at: (i32, i32),
 }
@@ -224,10 +226,18 @@ pub fn run_feed(file: &Path, x: i32, y: i32) -> i32 {
     let Ok(mut out) = std::fs::File::create(file) else { return 1 };
     let target = Target::open(x, y, FEED_W, FEED_H);
     let (clock, instant) = (clock_ns(), Instant::now());
+    let mut keys = None;
     // Ends by itself should the ClickLab that started it be gone.
     while instant.elapsed() < Duration::from_secs(300) {
         std::thread::sleep(Duration::from_millis(5));
         let mut text = String::new();
+        // How a normal program sees the keys, for explaining failures.
+        // SAFETY: plain state queries.
+        let now = [VK_F6, VK_MENU].map(|k| unsafe { GetAsyncKeyState(i32::from(k.0)) } < 0);
+        if keys.replace(now) != Some(now) {
+            let word = |down| if down { "down" } else { "up" };
+            text.push_str(&format!("{} K F6 {}, Alt {}\n", clock_ns(), word(now[0]), word(now[1])));
+        }
         for e in target.take() {
             let ns = clock + e.at.saturating_duration_since(instant).as_nanos() as i128;
             text.push_str(&format!("{ns} {}\n", if e.kind.is_down() { 'D' } else { 'U' }));
@@ -256,7 +266,14 @@ impl Feed {
             }
             std::thread::sleep(Duration::from_millis(20));
         };
-        Ok(Feed { proc, file, read: std::cell::Cell::new(0), hwnd, at: (x + FEED_W / 2, y + FEED_H / 2) })
+        Ok(Feed {
+            proc,
+            file,
+            read: std::cell::Cell::new(0),
+            keys: Default::default(),
+            hwnd,
+            at: (x + FEED_W / 2, y + FEED_H / 2),
+        })
     }
 }
 
@@ -311,6 +328,13 @@ impl Seen<'_> {
         }
     }
 
+    /// The key changes that belong to the last `take`, relative to `t`.
+    fn keys(&self, t: Instant) -> String {
+        let Seen::There(f) = self else { return String::new() };
+        let ms = |at: Instant| at.saturating_duration_since(t).as_secs_f64() * 1e3;
+        f.keys.borrow().iter().map(|(at, k)| format!("[{:.0} ms: {k}]", ms(*at))).collect::<Vec<_>>().join(" ")
+    }
+
     /// Button messages received since the last call: when, and whether down.
     fn take(&self) -> Vec<(Instant, bool)> {
         match self {
@@ -321,11 +345,18 @@ impl Seen<'_> {
                 let new = text.get(f.read.get()..end).unwrap_or_default();
                 f.read.set(end);
                 let (clock, now) = (clock_ns(), Instant::now());
+                let mut keys = f.keys.borrow_mut();
+                keys.clear();
                 new.lines()
                     .filter_map(|l| {
                         let (ns, kind) = l.split_once(' ')?;
                         let ago = u64::try_from(clock - ns.parse::<i128>().ok()?).ok()?;
-                        Some((now.checked_sub(Duration::from_nanos(ago))?, kind == "D"))
+                        let at = now.checked_sub(Duration::from_nanos(ago))?;
+                        if let Some(k) = kind.strip_prefix("K ") {
+                            keys.push((at, k.to_string()));
+                            return None;
+                        }
+                        Some((at, kind == "D"))
                     })
                     .collect()
             }
@@ -333,7 +364,13 @@ impl Seen<'_> {
     }
 }
 
-fn to_front(h: HWND) -> bool {
+/// Brings a window to the front. With `alt`, after a tap of Alt, much as
+/// Alt+Tab does it.
+fn to_front(h: HWND, alt: bool) -> bool {
+    if alt {
+        key(VK_MENU, false);
+        key(VK_MENU, true);
+    }
     for _ in 0..20 {
         // SAFETY: windows that belong to this test.
         unsafe {
@@ -343,8 +380,9 @@ fn to_front(h: HWND) -> bool {
             }
         }
         // Windows lets the program that sent the latest input change windows.
-        key(VK_MENU, false);
-        key(VK_MENU, true);
+        // F22 stands for any key here: nothing uses it.
+        key(VK_F22, false);
+        key(VK_F22, true);
         std::thread::sleep(Duration::from_millis(10));
     }
     false
@@ -355,6 +393,12 @@ fn title(h: HWND) -> String {
     // SAFETY: reads a window title into a local buffer.
     let n = unsafe { GetWindowTextW(h, &mut buf) };
     String::from_utf16_lossy(&buf[..usize::try_from(n).unwrap_or(0)])
+}
+
+/// What the running MyClicker says in its title: clicking or not.
+fn app_title() -> String {
+    // SAFETY: plain window lookup.
+    unsafe { FindWindowExW(None, None, w!("MyClicker.Main"), None) }.map(title).unwrap_or_default()
 }
 
 /// The title of the window in front, and which process owns it.
@@ -378,8 +422,8 @@ struct Hold {
     late: usize,
     latest: Duration,
     ok: bool,
-    /// The window in front when the key was released.
-    front: String,
+    /// What was in front and what the app said at the release, for failures.
+    notes: String,
 }
 
 /// Holds F6 for `ms`, repeating like a real keyboard, with `midway` called
@@ -402,7 +446,7 @@ fn hold(seen: &Seen, ms: u64, mut midway: impl FnMut()) -> Hold {
         }
         std::thread::sleep(Duration::from_millis(1));
     }
-    let front = in_front();
+    let notes = format!("in front: {}, app: \"{}\"", in_front(), app_title());
     let up = Instant::now();
     key(VK_F6, true);
     std::thread::sleep(WATCH);
@@ -417,7 +461,7 @@ fn hold(seen: &Seen, ms: u64, mut midway: impl FnMut()) -> Hold {
         late: after.len(),
         latest,
         ok: latest < LATE && released,
-        front,
+        notes: format!("{notes}; keys: {}", seen.keys(t)),
     }
 }
 
@@ -439,11 +483,11 @@ fn judge(s: &mut Section, name: &str, holds: &[(u64, Hold)], full: bool) {
         for (i, (ms, h)) in holds.iter().enumerate() {
             if h.lasted + Duration::from_millis(60) < Duration::from_millis(*ms) {
                 s.line(format!(
-                    "  hold {}: {ms} ms, {} clicks, the last {} after the press; in front at the release: {}",
+                    "  hold {}: {ms} ms, {} clicks, the last {} after the press; {}",
                     i + 1,
                     h.during,
                     fmt_ms(h.lasted.as_nanos() as u64),
-                    h.front
+                    h.notes
                 ));
             }
         }
@@ -595,8 +639,9 @@ pub fn with_admin_window(b: &AppBench) -> Result<Section, String> {
     let feed = Feed::open(b.dir.join("feed.txt"), r.left, r.bottom + 20)?;
     std::thread::sleep(Duration::from_millis(300));
     let seen = Seen::There(&feed);
-    let front =
-        |h: HWND| move || if to_front(h) { Ok(()) } else { Err("could not bring a test window to the front".into()) };
+    let front = |h: HWND, alt: bool| {
+        move || if to_front(h, alt) { Ok(()) } else { Err("could not bring a test window to the front".into()) }
+    };
 
     s.line(format!("normal target: process {}; administrator window: process {}", feed.proc.pid, std::process::id()));
     let app = start_app(b, seen.at(), true, true)?;
@@ -608,17 +653,25 @@ pub fn with_admin_window(b: &AppBench) -> Result<Section, String> {
     let missed = std::cell::Cell::new(0);
     let switch = |h: HWND| {
         let missed = &missed;
-        move || missed.set(missed.get() + u32::from(!to_front(h)))
+        move || missed.set(missed.get() + u32::from(!to_front(h, false)))
     };
     let r = (|| {
-        series(&mut s, b, &seen, ("normal window in front", 10, true), front(feed.hwnd), || {})?;
-        series(&mut s, b, &seen, ("administrator window in front", 20, false), front(admin), || {})?;
+        series(&mut s, b, &seen, ("normal window in front", 10, true), front(feed.hwnd, false), || {})?;
+        series(
+            &mut s,
+            b,
+            &seen,
+            ("normal window in front after a tap of Alt", 10, true),
+            front(feed.hwnd, true),
+            || {},
+        )?;
+        series(&mut s, b, &seen, ("administrator window in front", 20, false), front(admin, false), || {})?;
         series(
             &mut s,
             b,
             &seen,
             ("administrator window appears during the hold", 15, false),
-            front(feed.hwnd),
+            front(feed.hwnd, false),
             switch(admin),
         )?;
         series(
@@ -626,10 +679,10 @@ pub fn with_admin_window(b: &AppBench) -> Result<Section, String> {
             b,
             &seen,
             ("administrator window leaves during the hold", 15, false),
-            front(admin),
+            front(admin, false),
             switch(feed.hwnd),
         )?;
-        series(&mut s, b, &seen, ("normal window in front again", 5, true), front(feed.hwnd), || {})
+        series(&mut s, b, &seen, ("normal window in front again", 5, true), front(feed.hwnd, false), || {})
     })();
     finish(&mut s, app, r)?;
     s.check(missed.get() == 0, "every window switch during a hold took place");
@@ -641,18 +694,28 @@ pub fn with_admin_window(b: &AppBench) -> Result<Section, String> {
     let main = main_window_of(app.pid).ok_or("MyClicker window is gone")?;
     let idle_title = title(main);
     let r = (|| {
-        for (name, stop) in [("nothing", None), ("emergency key", Some(true)), ("F6", Some(false))] {
+        for (name, stop) in [
+            ("nothing", None),
+            ("emergency key", Some(true)),
+            ("F6", Some(false)),
+            ("F6 after a tap of Alt", Some(false)),
+        ] {
             let (mut started, mut behind, mut back, mut running, mut held) = (0, 0, 0, 0, 0);
             let trials = 10;
+            let alt = name.ends_with("Alt");
+            let mut log = Vec::new();
             for _ in 0..trials {
                 b.abort.check()?;
-                front(feed.hwnd)()?;
+                front(feed.hwnd, alt)()?;
                 let _ = seen.take();
+                let t = Instant::now();
                 key(VK_F6, false);
                 key(VK_F6, true);
                 std::thread::sleep(Duration::from_millis(200));
-                started += usize::from(seen.take().iter().any(|e| e.1));
-                front(admin)()?;
+                let clicked = seen.take().iter().any(|e| e.1);
+                started += usize::from(clicked);
+                let mut note = format!("clicked {clicked}, app \"{}\", keys: {}", app_title(), seen.keys(t));
+                front(admin, alt)()?;
                 std::thread::sleep(Duration::from_millis(50));
                 let _ = seen.take();
                 std::thread::sleep(Duration::from_millis(150));
@@ -667,12 +730,14 @@ pub fn with_admin_window(b: &AppBench) -> Result<Section, String> {
                 }
                 std::thread::sleep(Duration::from_millis(50));
                 let _ = seen.take();
-                front(feed.hwnd)()?;
+                note.push_str(&format!("; after the stop key: app \"{}\", keys: {}", app_title(), seen.keys(t)));
+                front(feed.hwnd, false)()?;
                 std::thread::sleep(WATCH);
                 running += usize::from(title(main) != idle_title);
                 back += seen.take().iter().filter(|e| e.1).count();
                 held += usize::from(any_button_held());
-                if stop.is_none() {
+                log.push(format!("{note}; at the end: app \"{}\"", app_title()));
+                if stop.is_none() || title(main) != idle_title {
                     press_combo(F24);
                     std::thread::sleep(Duration::from_millis(50));
                 }
@@ -681,6 +746,11 @@ pub fn with_admin_window(b: &AppBench) -> Result<Section, String> {
                 "hold off, stopped behind an administrator window with {name}: {started} of {trials} started, {behind} clicks arrived with it in front, {back} once a normal window was back, {running} still running"
             ));
             if stop.is_some() {
+                if started < trials || running > 0 {
+                    for (i, l) in log.iter().enumerate() {
+                        s.line(format!("  {}: {l}", i + 1));
+                    }
+                }
                 s.check(
                     started == trials && back == 0 && running == 0 && held == 0,
                     format!("hold off, administrator window in front: {name} ended the run every time"),
@@ -701,7 +771,7 @@ pub fn with_admin_window(b: &AppBench) -> Result<Section, String> {
     let app = start_app(b, b.target.center(), true, true)?;
     let here = Seen::Here(b.target);
     let r = (|| {
-        front(feed.hwnd)()?;
+        front(feed.hwnd, false)()?;
         if !here.uncovered() {
             return Err("something covers the target; not clicking".to_string());
         }

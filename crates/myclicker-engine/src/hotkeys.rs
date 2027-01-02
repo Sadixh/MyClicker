@@ -387,39 +387,45 @@ fn hotkey_thread(
         let _ = ready.send(GetCurrentThreadId());
     }
     let mut state = ThreadState { wanted: [None; 2], active: [None; 2], suspended: false, hold: None };
-    // The key being held in hold mode.
-    let mut holding: Option<u16> = None;
+    // In hold mode, the start/stop key from its press to its release. The
+    // flag `held` says whether that press still powers a run. It doesn't once
+    // the emergency key was used or if the press stopped a run. Until the key
+    // has been up, any further report of it is a repeat and starts nothing.
+    let mut down: Option<u16> = None;
     // Order matters: see `Held::run`.
-    let release = |holding: &mut Option<u16>, reason: StopReason| {
-        if holding.take().is_some() {
-            held.store(false, Ordering::SeqCst);
-            engine.stop(reason);
+    let release = |down: &mut Option<u16>| {
+        if down.take().is_some() && held.swap(false, Ordering::SeqCst) {
+            engine.stop(StopReason::Hotkey);
         }
     };
     loop {
-        if holding.is_some_and(|key| !key_down(key)) {
-            release(&mut holding, StopReason::Hotkey);
+        if down.is_some_and(|key| !key_down(key)) {
+            release(&mut down);
         }
-        let Some(got) = next_message(&mut msg, state.hold.as_ref().filter(|_| holding.is_some())) else { break };
+        let Some(got) = next_message(&mut msg, state.hold.as_ref().filter(|_| down.is_some())) else { break };
         if !got {
             continue;
         }
         match msg.message {
             WM_HOTKEY => match Slot::from_id(msg.wParam.0) {
                 Some(Slot::StartStop) => {
+                    if down.is_some() {
+                        continue;
+                    }
                     let was_active = engine.is_active();
                     if was_active {
                         engine.stop(StopReason::Hotkey);
-                    } else if state.hold.is_some()
+                    }
+                    if state.hold.is_some()
                         && let Some(h) = state.active[Slot::StartStop as usize - 1].filter(Hotkey::can_hold)
                     {
-                        holding = Some(h.key);
-                        held.store(true, Ordering::SeqCst);
+                        down = Some(h.key);
+                        held.store(!was_active, Ordering::SeqCst);
                     }
                     on_event(HotkeyEvent::StartStop { stopped: was_active });
                 }
                 Some(Slot::Emergency) => {
-                    release(&mut holding, StopReason::Emergency);
+                    held.store(false, Ordering::SeqCst);
                     engine.stop(StopReason::Emergency);
                     on_event(HotkeyEvent::Emergency);
                 }
@@ -430,7 +436,7 @@ fn hotkey_thread(
                     // Whatever changes the shortcut or the mode ends a hold.
                     // Setting the emergency key does not: every start does it.
                     if !matches!(cmd, Cmd::Set(Slot::Emergency, _)) {
-                        release(&mut holding, StopReason::Hotkey);
+                        release(&mut down);
                     }
                     let r = match cmd {
                         Cmd::Set(slot, hk) => state.apply(slot, hk),
@@ -443,7 +449,7 @@ fn hotkey_thread(
             _ => {}
         }
     }
-    release(&mut holding, StopReason::Hotkey);
+    release(&mut down);
     for slot in Slot::ALL {
         if state.active[slot as usize - 1].is_some() {
             unregister(slot);
@@ -496,6 +502,14 @@ mod tests {
             self.events.recv_timeout(Duration::from_secs(2)).unwrap()
         }
 
+        /// A repeat of the start/stop key that the service may ignore.
+        fn fire_again(&self) -> Option<HotkeyEvent> {
+            // SAFETY: as above.
+            unsafe { PostThreadMessageW(self.svc.thread_id, WM_HOTKEY, WPARAM(Slot::StartStop as usize), LPARAM(0)) }
+                .unwrap();
+            self.events.recv_timeout(Duration::from_millis(50)).ok()
+        }
+
         /// What the app does with the event of a press.
         fn start_if_held(&self) {
             self.svc.held().run(
@@ -508,8 +522,21 @@ mod tests {
         }
 
         fn press(&self) {
-            self.down.store(true, Ordering::SeqCst);
-            assert_eq!(self.fire(Slot::StartStop), HotkeyEvent::StartStop { stopped: false });
+            self.press_expecting(false);
+        }
+
+        /// Presses the key as a person does: after it has been up for a while.
+        fn press_expecting(&self, stopped: bool) {
+            for _ in 0..100 {
+                self.release();
+                std::thread::sleep(Duration::from_millis(3));
+                self.down.store(true, Ordering::SeqCst);
+                if let Some(e) = self.fire_again() {
+                    assert_eq!(e, HotkeyEvent::StartStop { stopped });
+                    return;
+                }
+            }
+            panic!("the press was never reported");
         }
 
         fn release(&self) {
@@ -605,6 +632,34 @@ mod tests {
         assert!(r.engine.wait_idle(Duration::from_secs(2)));
         assert_eq!(r.engine.last_report().unwrap().stop_reason, Some(StopReason::Emergency));
         r.start_if_held();
+        r.assert_stays_stopped();
+
+        // Not even if Windows reports the held key again, as it does for
+        // keys that a remapping tool repeats.
+        assert_eq!(r.fire_again(), None);
+        r.start_if_held();
+        r.assert_stays_stopped();
+
+        // Repeats during a hold neither stop nor restart the run.
+        r.press();
+        r.start_if_held();
+        assert_eq!(r.fire_again(), None);
+        assert!(r.engine.is_active());
+        r.release();
+        r.assert_stays_stopped();
+
+        // A press that stops a run (started with the button) starts nothing
+        // while the key stays down, and its release stops nothing later.
+        r.engine.start(plan(0)).unwrap();
+        r.press_expecting(true);
+        assert_eq!(r.fire_again(), None);
+        r.start_if_held();
+        r.assert_stays_stopped();
+        r.engine.start(plan(0)).unwrap();
+        r.release();
+        std::thread::sleep(Duration::from_millis(20));
+        assert!(r.engine.is_active());
+        r.engine.stop(StopReason::User);
         r.assert_stays_stopped();
 
         // Registering the emergency key, as every start does, keeps the hold;
