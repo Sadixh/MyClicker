@@ -14,6 +14,10 @@ on:
       soak_secs:
         description: "Length of the recording-sink soak run, in seconds"
         default: "600"
+      only_hold:
+        description: "Only the Hold to click scenarios"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -63,7 +67,24 @@ jobs:
       - name: Shortcut tests that inject keystrokes
         run: cargo test -p myclicker-engine --test hotkeys --locked -- --ignored --test-threads=1
 
+      # The runner works as administrator, so it can put an administrator
+      # window in front while MyClicker runs with normal rights.
+      - name: ClickLab, Hold to click
+        shell: pwsh
+        run: |
+          $exe = (Get-Item dist\MyClicker-*-windows-x64.exe).FullName
+          "MyClicker.exe SHA-256: $((Get-FileHash $exe).Hash.ToLower())" | Tee-Object -Append bench\environment.txt
+          $failed = $false
+          foreach ($mode in "hold", "hold-admin") {
+            target\x86_64-pc-windows-msvc\release\clicklab.exe $mode $exe --out bench
+            if ($LASTEXITCODE -ne 0) { $failed = $true }
+            Move-Item bench\clicklab-report.md "bench\clicklab-$mode.md"
+            Move-Item bench\clicklab-report.json "bench\clicklab-$mode.json"
+          }
+          if ($failed) { throw "ClickLab reported a failure" }
+
       - name: ClickLab, all scenarios
+        if: ${{ !inputs.only_hold }}
         shell: pwsh
         run: |
           $exe = (Get-Item dist\MyClicker-*-windows-x64.exe).FullName
@@ -71,6 +92,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "ClickLab reported a failure ($LASTEXITCODE)" }
 
       - name: Soak (recording sink, no input)
+        if: ${{ !inputs.only_hold }}
         shell: pwsh
         run: |
           target\x86_64-pc-windows-msvc\release\clicklab.exe soak --long ${{ inputs.soak_secs }} --out bench

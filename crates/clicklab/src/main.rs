@@ -12,7 +12,10 @@
 //!                                  sends no input and registers no keys
 //! clicklab app <MyClicker.exe>     startup, memory, CPU and emergency stop of the app
 //! clicklab interrupt <exe>        only the lock/sleep/display/shutdown stops
-//! clicklab all <MyClicker.exe>     everything
+//! clicklab hold <MyClicker.exe>    Hold to click with real F6 presses
+//! clicklab hold-admin <exe>        the same with an administrator window in front;
+//!                                  run this one as administrator
+//! clicklab all <MyClicker.exe>     everything except hold-admin
 //! clicklab soak [--long SECS]      long engine run with a recording sink (no real input)
 //!   --out DIR                      where to write clicklab-report.md/.json (default: .)
 //!   --runs N                       launches for startup (default 10); idle uses N too
@@ -29,6 +32,8 @@
 mod app_bench;
 #[cfg(windows)]
 mod engine_bench;
+#[cfg(windows)]
+mod hold_bench;
 #[cfg(windows)]
 mod report;
 #[cfg(windows)]
@@ -83,6 +88,7 @@ mod win {
     use crate::Abort;
     use crate::app_bench::AppBench;
     use crate::engine_bench::Bench;
+    use crate::hold_bench;
     use crate::report::{self, Section};
     use crate::soak;
     use crate::target::{Kind, Target};
@@ -106,7 +112,7 @@ mod win {
         let mut it = std::env::args().skip(1);
         let mode =
             it.next().ok_or(
-                "usage: clicklab <target|engine|measure|app|active|interrupt|all|soak> [MyClicker.exe] [--long SECS] [--runs N] [--out DIR]",
+                "usage: clicklab <target|engine|measure|app|active|interrupt|hold|hold-admin|all|soak> [MyClicker.exe] [--long SECS] [--runs N] [--out DIR]",
             )?;
         let mut a = Args { mode, exe: None, out: PathBuf::from("."), long_secs: 0, runs: None };
         while let Some(x) = it.next() {
@@ -227,7 +233,21 @@ mod win {
         i32::from(sections.iter().any(|s| s.passed == Some(false)))
     }
 
+    /// The second process of `hold-admin`, started by ClickLab itself.
+    fn feed() -> Option<i32> {
+        let a: Vec<_> = std::env::args().skip(1).collect();
+        let [mode, file, x, y] = a.as_slice() else { return None };
+        if mode != "target-feed" {
+            return None;
+        }
+        display::enable_per_monitor_dpi_awareness();
+        Some(hold_bench::run_feed(file.as_ref(), x.parse().ok()?, y.parse().ok()?))
+    }
+
     pub fn run() -> i32 {
+        if let Some(code) = feed() {
+            return code;
+        }
         let args = match parse() {
             Ok(a) => a,
             Err(e) => {
@@ -257,7 +277,7 @@ mod win {
             );
             return i32::from(sections.iter().any(|s| s.passed == Some(false)));
         }
-        if matches!(args.mode.as_str(), "measure" | "app" | "active" | "interrupt" | "all")
+        if matches!(args.mode.as_str(), "measure" | "app" | "active" | "interrupt" | "hold" | "hold-admin" | "all")
             && crate::app_bench::other_instance_running()
         {
             eprintln!(
@@ -274,11 +294,14 @@ mod win {
         let do_interrupt = do_app || args.mode == "interrupt";
         // Only the clicking section, repeated, to compare builds.
         let do_active = args.mode == "active";
-        if !do_engine && !do_interrupt && !do_active {
+        let do_hold = matches!(args.mode.as_str(), "hold" | "all");
+        let do_hold_admin = args.mode == "hold-admin";
+        let needs_app = do_interrupt || do_active || do_hold || do_hold_admin;
+        if !do_engine && !needs_app {
             eprintln!("unknown mode {}", args.mode);
             return 2;
         }
-        if (do_interrupt || do_active) && args.exe.is_none() {
+        if needs_app && args.exe.is_none() {
             eprintln!("give the path to MyClicker.exe");
             return 2;
         }
@@ -350,7 +373,7 @@ mod win {
                 push(b.timing(&name, 20_000_000, n, false), &name);
             }
         }
-        if do_interrupt || do_active {
+        if needs_app {
             // MyClicker uses Ctrl+Alt+Shift+F23/F24 here, so Esc stays ClickLab's abort key.
             let exe = args.exe.clone().unwrap_or_default();
             let dir = std::env::temp_dir().join(format!("clicklab-{}", std::process::id()));
@@ -365,8 +388,15 @@ mod win {
                 for _ in 0..args.runs.unwrap_or(1) {
                     push(ab.active(10), "Clicking (real app)");
                 }
-            } else {
+            }
+            if do_interrupt {
                 push(ab.interruptions(), "Stops on lock, sleep, display change and shutdown");
+            }
+            if do_hold {
+                push(hold_bench::normal(&ab), "Hold to click");
+            }
+            if do_hold_admin {
+                push(hold_bench::with_admin_window(&ab), "Hold to click with an administrator window in front");
             }
             let _ = std::fs::remove_dir_all(&dir);
         }

@@ -31,16 +31,16 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::w;
 
 const F23: u16 = 0x86;
-const F24: u16 = 0x87;
+pub const F24: u16 = 0x87;
 const MS: u64 = 1_000_000;
 
-fn combo(key: u16) -> Hotkey {
+pub fn combo(key: u16) -> Hotkey {
     Hotkey::new(Mods::CTRL.with(Mods::ALT).with(Mods::SHIFT), key)
 }
 
 /// Presses Ctrl+Alt+Shift+`key`. Both are registered shortcuts while the
 /// test needs them, so Windows delivers them to MyClicker, not to other apps.
-fn press_combo(key: u16) {
+pub fn press_combo(key: u16) {
     let k = |vk: u16, up: bool| INPUT {
         r#type: INPUT_KEYBOARD,
         Anonymous: INPUT_0 {
@@ -142,7 +142,12 @@ pub fn other_instance_running() -> bool {
 
 /// The main window of the copy ClickLab started, never anyone else's.
 fn find_main(c: &Child) -> Option<HWND> {
-    main_windows().into_iter().find(|&(_, pid)| pid == c.id()).map(|(h, _)| h)
+    main_window_of(c.id())
+}
+
+/// The main window that process `id` owns.
+pub fn main_window_of(id: u32) -> Option<HWND> {
+    main_windows().into_iter().find(|&(_, pid)| pid == id).map(|(h, _)| h)
 }
 
 fn wait_for_window(c: &Child, timeout: Duration) -> Option<HWND> {
@@ -191,7 +196,7 @@ pub struct AppBench<'a> {
 }
 
 impl AppBench<'_> {
-    fn settings_dir(&self, name: &str) -> PathBuf {
+    pub fn settings_dir(&self, name: &str) -> PathBuf {
         let d = self.dir.join(name);
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).expect("settings dir");
@@ -199,6 +204,11 @@ impl AppBench<'_> {
     }
 
     fn write_settings(&self, dir: &Path, clicking_at: Option<(i32, i32)>) {
+        self.write_settings_with(dir, clicking_at, |_| {});
+    }
+
+    /// Like `write_settings`, with changes made by `edit` before saving.
+    pub fn write_settings_with(&self, dir: &Path, clicking_at: Option<(i32, i32)>, edit: impl FnOnce(&mut Settings)) {
         let mut st = Settings::default();
         // Keep MyClicker's window away from the target.
         let work = myclicker_engine::display::displays().into_iter().find(|d| d.primary).map(|d| d.work);
@@ -215,6 +225,7 @@ impl AppBench<'_> {
             c.location.x = x;
             c.location.y = y;
         }
+        edit(&mut st);
         std::fs::write(dir.join("settings.json"), st.to_json()).expect("write settings");
     }
 
