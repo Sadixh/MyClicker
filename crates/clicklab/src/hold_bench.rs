@@ -34,7 +34,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     SendInput, VIRTUAL_KEY, VK_F6, VK_MENU,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    FindWindowExW, GA_ROOT, GetAncestor, GetForegroundWindow, GetWindowThreadProcessId, PostMessageW,
+    FindWindowExW, GA_ROOT, GetAncestor, GetForegroundWindow, GetWindowTextW, GetWindowThreadProcessId, PostMessageW,
     SetForegroundWindow, WM_CLOSE, WindowFromPoint,
 };
 use windows::core::{PCWSTR, PWSTR, w};
@@ -350,6 +350,25 @@ fn to_front(h: HWND) -> bool {
     false
 }
 
+fn title(h: HWND) -> String {
+    let mut buf = [0u16; 128];
+    // SAFETY: reads a window title into a local buffer.
+    let n = unsafe { GetWindowTextW(h, &mut buf) };
+    String::from_utf16_lossy(&buf[..usize::try_from(n).unwrap_or(0)])
+}
+
+/// The title of the window in front, and which process owns it.
+fn in_front() -> String {
+    let mut pid = 0u32;
+    // SAFETY: plain queries.
+    let h = unsafe {
+        let h = GetForegroundWindow();
+        GetWindowThreadProcessId(h, Some(&mut pid));
+        h
+    };
+    format!("\"{}\" ({pid})", title(h))
+}
+
 /// What one press of F6 caused.
 struct Hold {
     /// Presses received while the key was down, and the last of them.
@@ -359,6 +378,8 @@ struct Hold {
     late: usize,
     latest: Duration,
     ok: bool,
+    /// The window in front when the key was released.
+    front: String,
 }
 
 /// Holds F6 for `ms`, repeating like a real keyboard, with `midway` called
@@ -381,6 +402,7 @@ fn hold(seen: &Seen, ms: u64, mut midway: impl FnMut()) -> Hold {
         }
         std::thread::sleep(Duration::from_millis(1));
     }
+    let front = in_front();
     let up = Instant::now();
     key(VK_F6, true);
     std::thread::sleep(WATCH);
@@ -395,6 +417,7 @@ fn hold(seen: &Seen, ms: u64, mut midway: impl FnMut()) -> Hold {
         late: after.len(),
         latest,
         ok: latest < LATE && released,
+        front,
     }
 }
 
@@ -413,6 +436,17 @@ fn judge(s: &mut Section, name: &str, holds: &[(u64, Hold)], full: bool) {
     ));
     s.check(bad == 0, format!("{name}: never clicked on after the release, no button left held"));
     if full {
+        for (i, (ms, h)) in holds.iter().enumerate() {
+            if h.lasted + Duration::from_millis(60) < Duration::from_millis(*ms) {
+                s.line(format!(
+                    "  hold {}: {ms} ms, {} clicks, the last {} after the press; in front at the release: {}",
+                    i + 1,
+                    h.during,
+                    fmt_ms(h.lasted.as_nanos() as u64),
+                    h.front
+                ));
+            }
+        }
         s.check(early == 0 && holds.iter().all(|h| h.1.during > 0), format!("{name}: clicked until the release"));
     }
     s.set(
@@ -509,27 +543,41 @@ fn normal_cases(b: &AppBench, s: &mut Section, seen: &Seen) -> Result<(), String
     }
     judge(s, "F6 tapped (0 to 15 ms)", &taps, false);
 
-    // The emergency key ends the run although F6 stays down and repeats.
-    let mut bad = 0;
-    for _ in 0..10 {
-        b.abort.check()?;
-        let _ = seen.take();
-        key(VK_F6, false);
-        std::thread::sleep(Duration::from_millis(200));
-        let t = Instant::now();
-        press_combo(F24);
-        for _ in 0..12 {
-            std::thread::sleep(Duration::from_millis(33));
+    // The emergency key ends the run although F6 stays down. A keyboard
+    // repeats only the key pressed last, so F6 is then silent; remapping
+    // tools may go on repeating it.
+    for (repeats, name) in [(false, "F6 stays down"), (true, "F6 stays down and repeats")] {
+        let (mut bad, mut worst) = (0, Duration::ZERO);
+        for _ in 0..10 {
+            b.abort.check()?;
+            let _ = seen.take();
             key(VK_F6, false);
+            std::thread::sleep(Duration::from_millis(200));
+            let t = Instant::now();
+            press_combo(F24);
+            for _ in 0..12 {
+                std::thread::sleep(Duration::from_millis(33));
+                if repeats {
+                    key(VK_F6, false);
+                }
+            }
+            key(VK_F6, true);
+            std::thread::sleep(Duration::from_millis(50));
+            let downs: Vec<Instant> = seen.take().iter().filter(|e| e.1).map(|e| e.0).collect();
+            let before = downs.iter().any(|d| *d < t);
+            let latest = downs.last().map(|d| d.saturating_duration_since(t)).unwrap_or_default();
+            worst = worst.max(latest);
+            bad += usize::from(!before || latest >= LATE || any_button_held());
         }
-        key(VK_F6, true);
-        std::thread::sleep(Duration::from_millis(50));
-        let downs: Vec<Instant> = seen.take().iter().filter(|e| e.1).map(|e| e.0).collect();
-        let before = downs.iter().any(|d| *d < t);
-        let latest = downs.last().map(|d| d.saturating_duration_since(t)).unwrap_or_default();
-        bad += usize::from(!before || latest >= LATE || any_button_held());
+        s.check(
+            bad == 0,
+            format!(
+                "emergency key while {name}: stopped for good {} of 10 times, last click {} after the key",
+                10 - bad,
+                fmt_ms(worst.as_nanos() as u64)
+            ),
+        );
     }
-    s.check(bad == 0, "emergency key while F6 stays down: stopped 10 of 10 times and did not start again");
     series(s, b, seen, ("F6 held again afterwards", 5, true), || Ok(()), || {})
 }
 
@@ -550,6 +598,7 @@ pub fn with_admin_window(b: &AppBench) -> Result<Section, String> {
     let front =
         |h: HWND| move || if to_front(h) { Ok(()) } else { Err("could not bring a test window to the front".into()) };
 
+    s.line(format!("normal target: process {}; administrator window: process {}", feed.proc.pid, std::process::id()));
     let app = start_app(b, seen.at(), true, true)?;
     let level = integrity(app.raw());
     s.check(
@@ -585,39 +634,63 @@ pub fn with_admin_window(b: &AppBench) -> Result<Section, String> {
     finish(&mut s, app, r)?;
     s.check(missed.get() == 0, "every window switch during a hold took place");
 
-    // Without hold, clicking goes on behind an administrator window. The
-    // emergency key and F6 must still end it.
+    // Without hold, a run goes on behind an administrator window, where
+    // Windows may block its clicks. The emergency key and F6 must still end
+    // it: nothing may click once a normal window is in front again.
     let app = start_app(b, seen.at(), false, true)?;
+    let main = main_window_of(app.pid).ok_or("MyClicker window is gone")?;
+    let idle_title = title(main);
     let r = (|| {
-        for (name, emergency) in [("emergency key", true), ("F6", false)] {
-            let mut bad = 0;
-            for _ in 0..10 {
+        for (name, stop) in [("nothing", None), ("emergency key", Some(true)), ("F6", Some(false))] {
+            let (mut started, mut behind, mut back, mut running, mut held) = (0, 0, 0, 0, 0);
+            let trials = 10;
+            for _ in 0..trials {
                 b.abort.check()?;
-                front(admin)()?;
+                front(feed.hwnd)()?;
                 let _ = seen.take();
                 key(VK_F6, false);
                 key(VK_F6, true);
                 std::thread::sleep(Duration::from_millis(200));
-                let t = Instant::now();
-                if emergency {
-                    press_combo(F24);
-                } else {
-                    key(VK_F6, false);
-                    key(VK_F6, true);
+                started += usize::from(seen.take().iter().any(|e| e.1));
+                front(admin)()?;
+                std::thread::sleep(Duration::from_millis(50));
+                let _ = seen.take();
+                std::thread::sleep(Duration::from_millis(150));
+                behind += seen.take().iter().filter(|e| e.1).count();
+                match stop {
+                    Some(true) => press_combo(F24),
+                    Some(false) => {
+                        key(VK_F6, false);
+                        key(VK_F6, true);
+                    }
+                    None => {}
                 }
+                std::thread::sleep(Duration::from_millis(50));
+                let _ = seen.take();
+                front(feed.hwnd)()?;
                 std::thread::sleep(WATCH);
-                let downs: Vec<Instant> = seen.take().iter().filter(|e| e.1).map(|e| e.0).collect();
-                let latest = downs.last().map(|d| d.saturating_duration_since(t)).unwrap_or_default();
-                let ok = downs.iter().any(|d| *d < t) && latest < LATE && !any_button_held();
-                if !ok {
+                running += usize::from(title(main) != idle_title);
+                back += seen.take().iter().filter(|e| e.1).count();
+                held += usize::from(any_button_held());
+                if stop.is_none() {
                     press_combo(F24);
-                    bad += 1;
+                    std::thread::sleep(Duration::from_millis(50));
                 }
             }
-            s.check(
-                bad == 0,
-                format!("hold off, administrator window in front: {name} stopped clicking 10 of 10 times"),
-            );
+            s.line(format!(
+                "hold off, stopped behind an administrator window with {name}: {started} of {trials} started, {behind} clicks arrived with it in front, {back} once a normal window was back, {running} still running"
+            ));
+            if stop.is_some() {
+                s.check(
+                    started == trials && back == 0 && running == 0 && held == 0,
+                    format!("hold off, administrator window in front: {name} ended the run every time"),
+                );
+            } else {
+                s.check(
+                    started == trials && back > 0 && running == trials,
+                    "without a stop key such a run goes on, so the checks below mean something",
+                );
+            }
         }
         Ok(())
     })();
