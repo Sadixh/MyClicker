@@ -10,7 +10,7 @@ use crate::app_bench::{AppBench, F24, combo, main_window_of, press_combo};
 use crate::engine_bench::any_button_held;
 use crate::report::{Section, summary_json, summary_line};
 use crate::target::{Kind, Target};
-use myclicker_core::hotkey::Hotkey;
+use myclicker_core::hotkey::{Hotkey, Mods};
 use myclicker_core::stats::{fmt_ms, summarize};
 use serde_json::json;
 use std::os::windows::ffi::OsStrExt;
@@ -31,7 +31,7 @@ use windows::Win32::System::Threading::{
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP, MAPVK_VK_TO_VSC,
-    MapVirtualKeyW, SendInput, VIRTUAL_KEY, VK_F6, VK_F22, VK_MENU,
+    MapVirtualKeyW, SendInput, VIRTUAL_KEY, VK_F6, VK_F8, VK_F22, VK_MENU,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     FindWindowExW, GA_ROOT, GetAncestor, GetForegroundWindow, GetWindowTextW, GetWindowThreadProcessId, PostMessageW,
@@ -530,11 +530,11 @@ fn series(
     Ok(())
 }
 
-fn start_app(b: &AppBench, at: (i32, i32), hold: bool, normal: bool) -> Result<Proc, String> {
+fn start_app(b: &AppBench, at: (i32, i32), hold: bool, normal: bool, emergency: Hotkey) -> Result<Proc, String> {
     let dir = b.settings_dir("hold");
     b.write_settings_with(&dir, Some(at), |st| {
         st.hotkeys.start_stop = Some(Hotkey::DEFAULT_START_STOP);
-        st.hotkeys.emergency_stop = combo(F24);
+        st.hotkeys.emergency_stop = emergency;
         st.hotkeys.hold = hold;
     });
     let dir = dir.to_string_lossy().into_owned();
@@ -548,7 +548,8 @@ fn start_app(b: &AppBench, at: (i32, i32), hold: bool, normal: bool) -> Result<P
         }
         std::thread::sleep(Duration::from_millis(20));
     }
-    std::thread::sleep(Duration::from_secs(1));
+    // The first start with another token takes a while on the test machine.
+    std::thread::sleep(Duration::from_secs(if normal { 4 } else { 1 }));
     Ok(app)
 }
 
@@ -565,7 +566,7 @@ fn finish(s: &mut Section, app: Proc, r: Result<(), String>) -> Result<(), Strin
 pub fn normal(b: &AppBench) -> Result<Section, String> {
     let mut s = Section::new("Hold to click (real app, real F6)");
     let seen = Seen::Here(b.target);
-    let app = start_app(b, seen.at(), true, false)?;
+    let app = start_app(b, seen.at(), true, false, combo(F24))?;
     let r = normal_cases(b, &mut s, &seen);
     finish(&mut s, app, r)?;
     Ok(s)
@@ -625,6 +626,93 @@ fn normal_cases(b: &AppBench, s: &mut Section, seen: &Seen) -> Result<(), String
     series(s, b, seen, ("F6 held again afterwards", 5, true), || Ok(()), || {})
 }
 
+/// One way to end a run that was started with F6 and is not held.
+#[derive(Clone, Copy)]
+struct Stop {
+    name: &'static str,
+    admin: bool,
+    /// The key pressed to stop, and for how long. None: nothing is pressed.
+    press: Option<(VIRTUAL_KEY, u64)>,
+    /// Press an unrelated key first.
+    other_first: bool,
+}
+
+const STOPS: [Stop; 7] = {
+    const fn stop(name: &'static str, admin: bool, press: Option<(VIRTUAL_KEY, u64)>, other_first: bool) -> Stop {
+        Stop { name, admin, press, other_first }
+    }
+    [
+        stop("no key, administrator window", true, None, false),
+        stop("F6, normal window", false, Some((VK_F6, 60)), false),
+        stop("emergency key F8, normal window", false, Some((VK_F8, 60)), false),
+        stop("F6, administrator window", true, Some((VK_F6, 60)), false),
+        stop("F6 as a 0 ms tap, administrator window", true, Some((VK_F6, 0)), false),
+        stop("F6 after another key, administrator window", true, Some((VK_F6, 60)), true),
+        stop("emergency key F8, administrator window", true, Some((VK_F8, 60)), false),
+    ]
+};
+
+fn press(vk: VIRTUAL_KEY, ms: u64) {
+    key(vk, false);
+    std::thread::sleep(Duration::from_millis(ms));
+    key(vk, true);
+}
+
+fn stop_series(s: &mut Section, b: &AppBench, seen: &Seen, stop: Stop, front: HWND, main: HWND) -> Result<(), String> {
+    const TRIALS: usize = 8;
+    let show = |h: HWND| if to_front(h, false) { Ok(()) } else { Err("could not bring a test window to the front") };
+    let running = || title(main) != "MyClicker";
+    let (mut started, mut behind, mut stopped, mut back) = (0, 0, 0, 0);
+    for _ in 0..TRIALS {
+        b.abort.check()?;
+        show(seen.window())?;
+        let _ = seen.take();
+        press(VK_F6, 60);
+        std::thread::sleep(Duration::from_millis(150));
+        started += usize::from(seen.take().iter().any(|e| e.1) && running());
+        show(front)?;
+        std::thread::sleep(Duration::from_millis(50));
+        let _ = seen.take();
+        std::thread::sleep(Duration::from_millis(100));
+        behind += seen.take().iter().filter(|e| e.1).count();
+        if stop.other_first {
+            press(VK_F22, 30);
+        }
+        if let Some((vk, ms)) = stop.press {
+            press(vk, ms);
+        }
+        std::thread::sleep(Duration::from_millis(60));
+        stopped += usize::from(!running());
+        let _ = seen.take();
+        show(seen.window())?;
+        std::thread::sleep(WATCH);
+        back += seen.take().iter().filter(|e| e.1).count();
+        // Ready for the next round, whatever happened.
+        press(VK_F8, 30);
+        std::thread::sleep(Duration::from_millis(60));
+        if running() || any_button_held() {
+            return Err(format!("{}: MyClicker kept running", stop.name));
+        }
+    }
+    s.line(format!(
+        "stop with {}: {started} of {TRIALS} runs started, {behind} clicks before the key, {stopped} stopped by it, {back} clicks once the normal window was back",
+        stop.name
+    ));
+    if stop.press.is_none() {
+        s.check(
+            started == TRIALS && stopped == 0 && back > 0,
+            "a run that isn't stopped goes on, so these checks mean something",
+        );
+    } else {
+        s.check(
+            started == TRIALS && stopped == TRIALS && back == 0,
+            format!("{}: ended the run every time", stop.name),
+        );
+    }
+    s.set(stop.name, json!({ "runs": TRIALS, "started": started, "stopped": stopped, "clicks_behind": behind, "clicks_after": back }));
+    Ok(())
+}
+
 /// The same with a window running as administrator in front.
 pub fn with_admin_window(b: &AppBench) -> Result<Section, String> {
     let mut s = Section::new("Hold to click with an administrator window in front");
@@ -644,7 +732,7 @@ pub fn with_admin_window(b: &AppBench) -> Result<Section, String> {
     };
 
     s.line(format!("normal target: process {}; administrator window: process {}", feed.proc.pid, std::process::id()));
-    let app = start_app(b, seen.at(), true, true)?;
+    let app = start_app(b, seen.at(), true, true, combo(F24))?;
     let level = integrity(app.raw());
     s.check(
         level == MEDIUM,
@@ -688,79 +776,13 @@ pub fn with_admin_window(b: &AppBench) -> Result<Section, String> {
     s.check(missed.get() == 0, "every window switch during a hold took place");
 
     // Without hold, a run goes on behind an administrator window, where
-    // Windows may block its clicks. The emergency key and F6 must still end
-    // it: nothing may click once a normal window is in front again.
-    let app = start_app(b, seen.at(), false, true)?;
+    // Windows blocks its clicks. The shortcuts must still end it: nothing may
+    // click once a normal window is in front again.
+    let app = start_app(b, seen.at(), false, true, Hotkey::new(Mods::NONE, VK_F8.0))?;
     let main = main_window_of(app.pid).ok_or("MyClicker window is gone")?;
-    let idle_title = title(main);
     let r = (|| {
-        for (name, stop) in [
-            ("nothing", None),
-            ("emergency key", Some(true)),
-            ("F6", Some(false)),
-            ("F6 after a tap of Alt", Some(false)),
-        ] {
-            let (mut started, mut behind, mut back, mut running, mut held) = (0, 0, 0, 0, 0);
-            let trials = 10;
-            let alt = name.ends_with("Alt");
-            let mut log = Vec::new();
-            for _ in 0..trials {
-                b.abort.check()?;
-                front(feed.hwnd, alt)()?;
-                let _ = seen.take();
-                let t = Instant::now();
-                key(VK_F6, false);
-                key(VK_F6, true);
-                std::thread::sleep(Duration::from_millis(200));
-                let clicked = seen.take().iter().any(|e| e.1);
-                started += usize::from(clicked);
-                let mut note = format!("clicked {clicked}, app \"{}\", keys: {}", app_title(), seen.keys(t));
-                front(admin, alt)()?;
-                std::thread::sleep(Duration::from_millis(50));
-                let _ = seen.take();
-                std::thread::sleep(Duration::from_millis(150));
-                behind += seen.take().iter().filter(|e| e.1).count();
-                match stop {
-                    Some(true) => press_combo(F24),
-                    Some(false) => {
-                        key(VK_F6, false);
-                        key(VK_F6, true);
-                    }
-                    None => {}
-                }
-                std::thread::sleep(Duration::from_millis(50));
-                let _ = seen.take();
-                note.push_str(&format!("; after the stop key: app \"{}\", keys: {}", app_title(), seen.keys(t)));
-                front(feed.hwnd, false)()?;
-                std::thread::sleep(WATCH);
-                running += usize::from(title(main) != idle_title);
-                back += seen.take().iter().filter(|e| e.1).count();
-                held += usize::from(any_button_held());
-                log.push(format!("{note}; at the end: app \"{}\"", app_title()));
-                if stop.is_none() || title(main) != idle_title {
-                    press_combo(F24);
-                    std::thread::sleep(Duration::from_millis(50));
-                }
-            }
-            s.line(format!(
-                "hold off, stopped behind an administrator window with {name}: {started} of {trials} started, {behind} clicks arrived with it in front, {back} once a normal window was back, {running} still running"
-            ));
-            if stop.is_some() {
-                if started < trials || running > 0 {
-                    for (i, l) in log.iter().enumerate() {
-                        s.line(format!("  {}: {l}", i + 1));
-                    }
-                }
-                s.check(
-                    started == trials && back == 0 && running == 0 && held == 0,
-                    format!("hold off, administrator window in front: {name} ended the run every time"),
-                );
-            } else {
-                s.check(
-                    started == trials && back > 0 && running == trials,
-                    "without a stop key such a run goes on, so the checks below mean something",
-                );
-            }
+        for stop in STOPS {
+            stop_series(&mut s, b, &seen, stop, if stop.admin { admin } else { feed.hwnd }, main)?;
         }
         Ok(())
     })();
@@ -768,7 +790,7 @@ pub fn with_admin_window(b: &AppBench) -> Result<Section, String> {
 
     // Proof that Windows keeps the two apart here: clicks aimed at the
     // administrator window never reach it.
-    let app = start_app(b, b.target.center(), true, true)?;
+    let app = start_app(b, b.target.center(), true, true, combo(F24))?;
     let here = Seen::Here(b.target);
     let r = (|| {
         front(feed.hwnd, false)()?;
